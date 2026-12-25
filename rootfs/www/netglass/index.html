@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#06080e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>NetGlass — مراقب الشبكة</title>
+  <link rel="manifest" href="/netglass/manifest.json">
+  <link rel="icon" type="image/svg+xml" href="/netglass/icon.svg">
+  <link rel="stylesheet" href="/netglass/style.css?v=6">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-side">
+        <button id="btn-search" class="icon-btn" aria-label="بحث" title="بحث عن جهاز">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        </button>
+        <button id="btn-refresh-rate" class="rate-pill" title="معدل التحديث التلقائي">↻ 3s</button>
+      </div>
+
+      <div class="brand">
+        <div class="brand-title">NetGlass</div>
+        <div class="live-strip" id="header-live-strip">
+          <span class="pulse-dot" id="hdr-pulse"></span>
+          <span id="hdr-dl" class="speed-dl">↓ 0 B/s</span>
+          <span class="sep">•</span>
+          <span id="hdr-ul" class="speed-ul">↑ 0 B/s</span>
+        </div>
+      </div>
+
+      <div class="topbar-side">
+        <button id="btn-alerts" class="icon-btn bell-btn" aria-label="التنبيهات" title="التنبيهات">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span id="alerts-badge" class="bell-badge hidden">0</span>
+        </button>
+        <button id="btn-live-pill" class="wave-btn" aria-label="الرسم المباشر" title="المراقبة المباشرة">
+          <svg viewBox="0 0 36 18" fill="none">
+            <path d="M2 14 Q8 14 11 7 T19 10 T27 4 T34 14" stroke="#00e5ff" stroke-width="2" stroke-linecap="round"/>
+            <path d="M2 15 Q10 11 16 13 T26 9 T34 15" stroke="#6366f1" stroke-width="1.8" stroke-linecap="round" opacity="0.85"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Collapsible Search Bar -->
+    <div id="search-bar" class="search-bar hidden">
+      <input type="text" id="search-input" placeholder="ابحث باسم الجهاز، IP، MAC أو الشبكة..." autocomplete="off">
+      <button id="btn-search-clear" class="icon-btn small" aria-label="مسح">✕</button>
+    </div>
+
+    <!-- ==================== TAB 1: USAGE (GlassWire Style) ==================== -->
+    <main id="tab-usage" class="tab-panel active">
+      <!-- Dual Filter Row (Period + Network/SSID) -->
+      <div class="filter-row">
+        <div class="select-wrap">
+          <select id="sel-period" class="glass-select">
+            <option value="hour" data-i18n="p_hour">آخر ساعة</option>
+            <option value="day" selected data-i18n="p_day">اليوم</option>
+            <option value="week" data-i18n="p_week">7 أيام</option>
+            <option value="month" data-i18n="p_month">الشهر (يومي)</option>
+            <option value="quarter" data-i18n="p_quarter">3 أشهر (90 يوم)</option>
+            <option value="custom" data-i18n="p_custom">فترة مخصصة (Custom)</option>
+            <option value="nlbw_month" data-i18n="p_nlbw">إجمالي الشهر</option>
+          </select>
+        </div>
+
+        <div class="select-wrap">
+          <select id="sel-network" class="glass-select">
+            <option value="all" data-i18n="all_nets">كل الشبكات</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Date Navigator -->
+      <div class="date-nav" id="date-nav">
+        <button id="btn-date-prev" class="nav-arrow" aria-label="السابق">‹</button>
+        <label class="date-label-wrap" title="اختر تاريخاً">
+          <span id="date-label" class="date-label">—</span>
+          <input type="date" id="date-picker" class="date-picker-hidden">
+        </label>
+        <button id="btn-date-next" class="nav-arrow" aria-label="التالي">›</button>
+      </div>
+
+      <!-- Hint banner if today just started tracking -->
+      <div id="nlbw-hint" class="hint-banner hidden">
+        <span id="nlbw-hint-text"></span>
+        <button id="btn-switch-nlbw" class="hint-btn" data-i18n="view_month_btn">عرض إجمالي الشهر</button>
+      </div>
+
+      <!-- GlassWire Stacked Vertical Bar Chart -->
+      <section class="chart-card">
+        <div class="chart-meta">
+          <span id="chart-peak" class="chart-peak">0 B</span>
+          <span id="chart-tooltip" class="chart-tooltip"></span>
+        </div>
+        <div id="usage-chart" class="usage-chart"></div>
+      </section>
+
+      <!-- Center Donut Ring + Download/Upload + Network Quick Split -->
+      <section class="summary-strip">
+        <div class="stat-col">
+          <div class="stat-arrow dl">↓</div>
+          <div id="sum-rx" class="stat-val">0 B</div>
+          <div class="stat-sub" data-i18n="download">تحميل</div>
+        </div>
+
+        <div class="stat-col">
+          <div class="stat-arrow ul">↑</div>
+          <div id="sum-tx" class="stat-val">0 B</div>
+          <div class="stat-sub" data-i18n="upload">رفع</div>
+        </div>
+
+        <div class="donut-wrap">
+          <svg class="donut-svg" viewBox="0 0 120 120">
+            <circle class="donut-bg" cx="60" cy="60" r="50"/>
+            <circle id="donut-dl" class="donut-seg dl" cx="60" cy="60" r="50" stroke-dasharray="0 314.16"/>
+            <circle id="donut-ul" class="donut-seg ul" cx="60" cy="60" r="50" stroke-dasharray="0 314.16"/>
+          </svg>
+          <div class="donut-center">
+            <div id="sum-total-num" class="donut-num">0</div>
+            <div id="sum-total-unit" class="donut-unit">B</div>
+          </div>
+        </div>
+
+        <div id="net-split-cols" class="net-split-cols"></div>
+      </section>
+
+      <!-- Device Usage List -->
+      <section class="section-head">
+        <span data-i18n="devices_title">الأجهزة</span>
+        <span id="devices-count" class="muted-badge">0</span>
+      </section>
+      <div id="device-list" class="device-list"></div>
+    </main>
+
+    <!-- ==================== TAB 2: NETWORKS ==================== -->
+    <main id="tab-networks" class="tab-panel">
+      <section class="section-head">
+        <span data-i18n="wifi_ssids">شبكات الواي فاي (SSIDs)</span>
+      </section>
+      <div id="ssid-cards" class="cards-grid"></div>
+
+      <section class="section-head">
+        <span data-i18n="lan_groups">الشبكات الفرعية (LAN / Subnets)</span>
+      </section>
+      <div id="lan-cards" class="cards-grid"></div>
+
+      <section class="section-head">
+        <span data-i18n="wan_uplinks">خطوط الإنترنت (WAN)</span>
+      </section>
+      <div id="wan-cards" class="cards-grid"></div>
+    </main>
+
+    <!-- ==================== TAB 3: LIVE ==================== -->
+    <main id="tab-live" class="tab-panel">
+      <section class="live-hero">
+        <div class="live-speed-box dl">
+          <span class="lbl" data-i18n="live_dl">سرعة التحميل الآن</span>
+          <span id="live-big-dl" class="big-num">0 B/s</span>
+        </div>
+        <div class="live-speed-box ul">
+          <span class="lbl" data-i18n="live_ul">سرعة الرفع الآن</span>
+          <span id="live-big-ul" class="big-num">0 B/s</span>
+        </div>
+      </section>
+
+      <section class="chart-card live-chart-card">
+        <div class="chart-meta">
+          <span data-i18n="live_graph_title">حركة البيانات المباشرة (آخر 20 دقيقة)</span>
+          <span id="live-peak" class="chart-peak">0 B/s</span>
+        </div>
+        <div id="live-wave-chart" class="live-wave-chart"></div>
+      </section>
+
+      <section class="section-head">
+        <span data-i18n="online_now">الأجهزة المتصلة الآن</span>
+        <span id="live-online-count" class="muted-badge">0</span>
+      </section>
+      <div id="live-client-list" class="device-list"></div>
+    </main>
+
+    <!-- ==================== TAB 4: SETTINGS ==================== -->
+    <main id="tab-settings" class="tab-panel">
+      <div class="settings-card">
+        <h3 data-i18n="storage_title">التخزين وحفظ السجلات</h3>
+        <div id="storage-info" class="storage-info">جاري التحميل...</div>
+        <div class="progress-track"><div id="storage-bar" class="progress-fill"></div></div>
+        <p class="settings-note" data-i18n="usb_note">
+          يتم حفظ السجلات في الذاكرة المؤقتة ومزامنتها كل 30 دقيقة لحماية ذاكرة الراوتر. عند توصيل فلاشة USB بمنفذ الراوتر، سيتعرف عليها NetGlass تلقائياً ويحفظ التاريخ عليها.
+        </p>
+        <div class="btn-row">
+          <button id="btn-flush" class="btn-primary" data-i18n="save_now">حفظ السجل الآن</button>
+          <button id="btn-export-csv" class="btn-secondary" data-i18n="export_csv">تصدير CSV</button>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <h3 data-i18n="prefs_title">التفضيلات</h3>
+        <div class="setting-row">
+          <span data-i18n="refresh_rate">معدل التحديث التلقائي</span>
+          <select id="sel-refresh" class="btn-chip refresh-select">
+            <option value="1" data-i18n="ref_1s">كل ثانية (1s)</option>
+            <option value="3" selected data-i18n="ref_3s">كل 3 ثواني (3s)</option>
+            <option value="5" data-i18n="ref_5s">كل 5 ثواني (5s)</option>
+            <option value="10" data-i18n="ref_10s">كل 10 ثواني (10s)</option>
+            <option value="0" data-i18n="ref_off">إيقاف</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span data-i18n="hide_router_macs">إخفاء عناوين الراوتر الداخلية</span>
+          <button id="btn-hide-router" class="btn-chip">مفعّل</button>
+        </div>
+        <div class="setting-row">
+          <span data-i18n="language">اللغة / Language</span>
+          <button id="btn-lang" class="btn-chip">English</button>
+        </div>
+        <div class="setting-row">
+          <span data-i18n="open_luci">إعدادات راوتر OpenWrt (LuCI)</span>
+          <a href="/cgi-bin/luci" class="btn-chip link-chip" data-i18n="open_btn">فتح ↗</a>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <h3 data-i18n="install_app_title">تثبيت كتطبيق على الهاتف</h3>
+        <p class="settings-note" data-i18n="install_app_desc">
+          من قائمة المتصفح (⋮) اختر «إضافة إلى الشاشة الرئيسية / Add to Home screen» ليظهر NetGlass كأيقونة تطبيق مستقل على هاتفك.
+        </p>
+      </div>
+    </main>
+
+    <!-- ==================== TAB 5: CONTROL & RULES ==================== -->
+    <main id="tab-rules" class="tab-panel">
+      <div class="hint-banner" style="margin-top:0;">
+        <span data-i18n="rules_tip">لإضافة قاعدة تحكم (حجب، تحديد سرعة، حد استهلاك، أو جدولة وقت)، اضغط على أي جهاز في تبويب «الاستهلاك».</span>
+      </div>
+      <section class="section-head">
+        <span data-i18n="active_rules_title">قواعد التحكم النشطة</span>
+        <span id="rules-count" class="muted-badge">0</span>
+      </section>
+      <div id="rules-list" class="device-list"></div>
+    </main>
+
+    <!-- Bottom Navigation Bar (GlassWire 5-Tab Style) -->
+    <nav class="bottom-nav">
+      <button class="nav-item active" data-tab="usage">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 9 9h-9z"/></svg>
+        <span data-i18n="nav_usage">الاستهلاك</span>
+      </button>
+      <button class="nav-item" data-tab="rules">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span data-i18n="nav_rules">التحكم</span>
+      </button>
+      <button class="nav-item" data-tab="networks">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>
+        <span data-i18n="nav_networks">الشبكات</span>
+      </button>
+      <button class="nav-item" data-tab="live">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span data-i18n="nav_live">مباشر</span>
+      </button>
+      <button class="nav-item" data-tab="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span data-i18n="nav_settings">الإعدادات</span>
+      </button>
+    </nav>
+
+    <!-- Device Detail Modal (Slide-up Sheet) -->
+    <div id="device-modal" class="modal-backdrop hidden">
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <div id="modal-icon" class="dev-avatar large"></div>
+            <div>
+              <div id="modal-name" class="modal-title">—</div>
+              <div id="modal-sub" class="modal-sub">—</div>
+            </div>
+          </div>
+          <button id="btn-modal-close" class="icon-btn" aria-label="إغلاق">✕</button>
+        </div>
+
+        <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Alerts Center Modal (Slide-up Sheet) -->
+    <div id="alerts-modal" class="modal-backdrop hidden">
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <div class="modal-header">
+          <div class="modal-title" data-i18n="alerts_title">🔔 مركز التنبيهات</div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button id="btn-alerts-clear" class="mini-btn del" data-i18n="clear_all">مسح الكل</button>
+            <button id="btn-alerts-close" class="icon-btn" aria-label="إغلاق">✕</button>
+          </div>
+        </div>
+        <div id="alerts-list" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Custom Date Range Picker Modal (GlassWire Style) -->
+    <div id="range-modal" class="modal-backdrop center-modal hidden">
+      <div class="range-dialog">
+        <div class="range-header">
+          <button type="button" id="rng-start-tab" class="range-tab active">
+            <span id="rng-start-year" class="range-year">2026</span>
+            <span id="rng-start-day" class="range-day">—</span>
+          </button>
+          <span class="range-dash">—</span>
+          <button type="button" id="rng-end-tab" class="range-tab">
+            <span id="rng-end-year" class="range-year">2026</span>
+            <span id="rng-end-day" class="range-day">—</span>
+          </button>
+        </div>
+        <div class="range-body">
+          <div class="cal-nav">
+            <button type="button" id="cal-prev" class="cal-nav-btn" aria-label="الشهر السابق">‹</button>
+            <div id="cal-month-label" class="cal-month-label">—</div>
+            <button type="button" id="cal-next" class="cal-nav-btn" aria-label="الشهر التالي">›</button>
+          </div>
+          <div id="cal-weekdays" class="cal-weekdays"></div>
+          <div id="cal-grid" class="cal-grid"></div>
+        </div>
+        <div class="range-footer">
+          <button type="button" id="btn-range-cancel" class="range-action-btn" data-i18n="cancel">إلغاء</button>
+          <button type="button" id="btn-range-ok" class="range-action-btn primary" data-i18n="ok">موافق</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="/netglass/app.js?v=6"></script>
+</body>
+</html>

@@ -1,0 +1,1612 @@
+#!/usr/bin/lua
+-- NetGlass CGI API for OpenWrt uhttpd (Lua 5.1)
+
+package.path = "/usr/lib/netglass/?.lua;" .. package.path
+
+local fs = require "nixio.fs"
+local jsonc = require "luci.jsonc"
+local C = require "common"
+local FW = require "firewall"
+
+-- URL decode (UTF-8 safe)
+local function url_decode(s)
+    if not s then return "" end
+    s = s:gsub("+", " ")
+    s = s:gsub("%%(%x%x)", function(h)
+        return string.char(tonumber(h, 16))
+    end)
+    return s
+end
+
+-- Parse query string into table
+local function parse_query(qs)
+    local params = {}
+    if not qs or qs == "" then return params end
+    for pair in qs:gmatch("[^&]+") do
+        local k, v = pair:match("^([^=]+)=?(.*)$")
+        if k then
+            params[url_decode(k)] = url_decode(v or "")
+        end
+    end
+    return params
+end
+
+local function send_json(tbl, status)
+    io.write("Status: " .. (status or "200 OK") .. "\r\n")
+    io.write("Content-Type: application/json; charset=utf-8\r\n")
+    io.write("Cache-Control: no-store, no-cache, must-revalidate\r\n")
+    io.write("\r\n")
+    local ok, out = pcall(jsonc.stringify, tbl)
+    if ok and out then
+        io.write(out)
+    else
+        io.write('{"error":"json_encode_failed"}')
+    end
+end
+
+local function sanitize_date(d)
+    if d and d:match("^%d%d%d%d%-%d%d%-%d%d$") then
+        return d
+    end
+    return os.date("%Y-%m-%d")
+end
+
+local function date_to_ts(d)
+    local y, m, day = d:match("^(%d+)%-(%d+)%-(%d+)$")
+    if not y then return os.time() end
+    return os.time({ year = tonumber(y), month = tonumber(m), day = tonumber(day), hour = 12, min = 0, sec = 0 })
+end
+
+local function days_in_month(y, m)
+    local t = os.time({ year = y, month = m + 1, day = 0, hour = 12 })
+    return tonumber(os.date("%d", t)) or 30
+end
+
+-- Check if a row matches the selected network filter
+-- net_filter: "all" | "net:<lan_name>" | "ssid:<ssid_name>"
+local function matches_net_filter(net_filter, row_net, row_ssid)
+    if not net_filter or net_filter == "" or net_filter == "all" then
+        return true
+    end
+    local fnet = net_filter:match("^net:(.+)$")
+    if fnet then
+        return row_net == fnet
+    end
+    local fssid = net_filter:match("^ssid:(.+)$")
+    if fssid then
+        return row_ssid == fssid
+    end
+    return row_net == net_filter
+end
+
+-- Resolve device metadata
+local function build_device_meta(mac, hosts, aliases, online_wifi, live_data, topo)
+    local m = mac:lower()
+    local a = aliases[m]
+    local alias_name = (type(a) == "table" and a.name) or (type(a) == "string" and a) or nil
+    local alias_icon = (type(a) == "table" and a.icon) or nil
+    local hostname = hosts[m] or nil
+    local display_name = (alias_name and alias_name ~= "" and alias_name)
+        or (hostname and hostname ~= "" and hostname)
+        or m:upper()
+    local icon = (alias_icon and alias_icon ~= "" and alias_icon) or C.guess_icon(display_name, m)
+
+    local w = online_wifi[m]
+    local live_rates = (live_data and live_data.dev_live_rates and live_data.dev_live_rates[m]) or { rx_bps = 0, tx_bps = 0 }
+    local last_seen = (live_data and live_data.last_seen and live_data.last_seen[m]) or 0
+
+    return {
+        mac = m,
+        name = display_name,
+        alias = alias_name or "",
+        hostname = hostname or "",
+        icon = icon,
+        online = w ~= nil,
+        current_ssid = w and w.ssid or "",
+        current_band = w and w.band or "",
+        current_net = w and w.network or "",
+        signal = w and w.signal or 0,
+        rx_mbps = w and w.rx_mbps or 0,
+        tx_mbps = w and w.tx_mbps or 0,
+        live_rx_bps = live_rates.rx_bps or 0,
+        live_tx_bps = live_rates.tx_bps or 0,
+        last_seen = last_seen,
+    }
+end
+
+-- Helper to resolve SSID for an nlbwmon historical row (when not from hourly TSV)
+local function resolve_nlbw_ssid(mac, net, online_wifi, live_data, topo)
+    local w = online_wifi[mac]
+    if w and w.network == net then
+        return w.ssid, w.band
+    end
+    local cache = live_data and live_data.mac_net_ssid
+    if cache and cache[mac .. "|" .. net] and cache[mac .. "|" .. net].ssid then
+        return cache[mac .. "|" .. net].ssid, cache[mac .. "|" .. net].band or ""
+    end
+    local ninfo = topo.lan_nets[net]
+    if ninfo and #ninfo.ssids == 0 then
+        return "LAN", "Ethernet"
+    end
+    if ninfo and ninfo.short_label then
+        return ninfo.short_label .. " (" .. net .. ")", ""
+    end
+    return net, ""
+end
+
+-- Load rows for a given period + date
+-- Returns: buckets (ordered array of { key, label, rx, tx, by_net }), records (array of { bucket_idx, mac, ip, net, ssid, rx, tx })
+local function load_period_data(period, date_str, topo, online_wifi, live_data, from_str, to_str)
+    local buckets = {}
+    local bucket_idx_by_key = {}
+    local records = {}
+
+    local function add_bucket(key, label)
+        local idx = #buckets + 1
+        buckets[idx] = { key = key, label = label, rx = 0, tx = 0, by_net = {} }
+        bucket_idx_by_key[key] = idx
+        return idx
+    end
+
+    if period == "hour" then
+        local now_min = math.floor(os.time() / 60)
+        local start_min = now_min - 59
+        for m = start_min, now_min do
+            add_bucket(tostring(m), os.date("%H:%M", m * 60))
+        end
+        for _, cols in ipairs(C.read_tsv(C.MINUTELY_FILE)) do
+            if #cols >= 7 then
+                local bidx = bucket_idx_by_key[cols[1]]
+                if bidx then
+                    table.insert(records, {
+                        bidx = bidx,
+                        mac = cols[2]:lower(),
+                        ip = cols[3],
+                        net = cols[4],
+                        ssid = cols[5],
+                        rx = tonumber(cols[6]) or 0,
+                        tx = tonumber(cols[7]) or 0,
+                    })
+                end
+            end
+        end
+
+    elseif period == "day" then
+        for h = 0, 23 do
+            local hh = string.format("%02d", h)
+            add_bucket(hh, hh .. ":00")
+        end
+        local path = C.TMP_DIR .. "/hourly/" .. date_str .. ".tsv"
+        if not fs.stat(path) then
+            local data_dir = C.get_data_dir()
+            path = data_dir .. "/hourly/" .. date_str .. ".tsv"
+        end
+        for _, cols in ipairs(C.read_tsv(path)) do
+            if #cols >= 7 then
+                local bidx = bucket_idx_by_key[cols[1]]
+                if bidx then
+                    table.insert(records, {
+                        bidx = bidx,
+                        mac = cols[2]:lower(),
+                        ip = cols[3],
+                        net = cols[4],
+                        ssid = cols[5],
+                        rx = tonumber(cols[6]) or 0,
+                        tx = tonumber(cols[7]) or 0,
+                    })
+                end
+            end
+        end
+
+    elseif period == "week" then
+        local end_ts = date_to_ts(date_str)
+        local data_dir = C.get_data_dir()
+        for i = 6, 0, -1 do
+            local dts = end_ts - (i * 86400)
+            local dstr = os.date("%Y-%m-%d", dts)
+            local label = os.date("%m/%d", dts)
+            local bidx = add_bucket(dstr, label)
+            local hpath = C.TMP_DIR .. "/hourly/" .. dstr .. ".tsv"
+            if not fs.stat(hpath) then hpath = data_dir .. "/hourly/" .. dstr .. ".tsv" end
+            if fs.stat(hpath) then
+                for _, cols in ipairs(C.read_tsv(hpath)) do
+                    if #cols >= 7 then
+                        table.insert(records, {
+                            bidx = bidx,
+                            mac = cols[2]:lower(),
+                            ip = cols[3],
+                            net = cols[4],
+                            ssid = cols[5],
+                            rx = tonumber(cols[6]) or 0,
+                            tx = tonumber(cols[7]) or 0,
+                        })
+                    end
+                end
+            else
+                -- Fallback to daily rollup for that month
+                local ym = dstr:sub(1, 7)
+                local dd = dstr:sub(9, 10)
+                local dpath = C.TMP_DIR .. "/daily/" .. ym .. ".tsv"
+                if not fs.stat(dpath) then dpath = data_dir .. "/daily/" .. ym .. ".tsv" end
+                for _, cols in ipairs(C.read_tsv(dpath)) do
+                    if #cols >= 7 and cols[1] == dd then
+                        table.insert(records, {
+                            bidx = bidx,
+                            mac = cols[2]:lower(),
+                            ip = cols[3],
+                            net = cols[4],
+                            ssid = cols[5],
+                            rx = tonumber(cols[6]) or 0,
+                            tx = tonumber(cols[7]) or 0,
+                        })
+                    end
+                end
+            end
+        end
+
+    elseif period == "month" then
+        local y, m = date_str:match("^(%d+)%-(%d+)")
+        y, m = tonumber(y), tonumber(m)
+        local ym = string.format("%04d-%02d", y, m)
+        local ndays = days_in_month(y, m)
+        local data_dir = C.get_data_dir()
+        local loaded_days = {}
+
+        for d = 1, ndays do
+            local dd = string.format("%02d", d)
+            local dstr = ym .. "-" .. dd
+            local bidx = add_bucket(dd, tostring(d))
+            local hpath = C.TMP_DIR .. "/hourly/" .. dstr .. ".tsv"
+            if not fs.stat(hpath) then hpath = data_dir .. "/hourly/" .. dstr .. ".tsv" end
+            if fs.stat(hpath) then
+                loaded_days[dd] = true
+                for _, cols in ipairs(C.read_tsv(hpath)) do
+                    if #cols >= 7 then
+                        table.insert(records, {
+                            bidx = bidx,
+                            mac = cols[2]:lower(),
+                            ip = cols[3],
+                            net = cols[4],
+                            ssid = cols[5],
+                            rx = tonumber(cols[6]) or 0,
+                            tx = tonumber(cols[7]) or 0,
+                        })
+                    end
+                end
+            end
+        end
+
+        -- Load any rolled-up days from daily/YYYY-MM.tsv
+        local dpath = C.TMP_DIR .. "/daily/" .. ym .. ".tsv"
+        if not fs.stat(dpath) then dpath = data_dir .. "/daily/" .. ym .. ".tsv" end
+        for _, cols in ipairs(C.read_tsv(dpath)) do
+            if #cols >= 7 and not loaded_days[cols[1]] then
+                local bidx = bucket_idx_by_key[cols[1]]
+                if bidx then
+                    table.insert(records, {
+                        bidx = bidx,
+                        mac = cols[2]:lower(),
+                        ip = cols[3],
+                        net = cols[4],
+                        ssid = cols[5],
+                        rx = tonumber(cols[6]) or 0,
+                        tx = tonumber(cols[7]) or 0,
+                    })
+                end
+            end
+        end
+
+    elseif period == "quarter" then
+        local end_ts = date_to_ts(date_str)
+        local data_dir = C.get_data_dir()
+        local daily_cache = {}
+        local function get_month_daily(ym)
+            if daily_cache[ym] == nil then
+                local dpath = C.TMP_DIR .. "/daily/" .. ym .. ".tsv"
+                if not fs.stat(dpath) then dpath = data_dir .. "/daily/" .. ym .. ".tsv" end
+                local by_dd = {}
+                for _, cols in ipairs(C.read_tsv(dpath)) do
+                    if #cols >= 7 then
+                        local dd = cols[1]
+                        if not by_dd[dd] then by_dd[dd] = {} end
+                        table.insert(by_dd[dd], cols)
+                    end
+                end
+                daily_cache[ym] = by_dd
+            end
+            return daily_cache[ym]
+        end
+
+        for i = 89, 0, -1 do
+            local dts = end_ts - (i * 86400)
+            local dstr = os.date("%Y-%m-%d", dts)
+            local label = os.date("%m/%d", dts)
+            local bidx = add_bucket(dstr, label)
+            local hpath = C.TMP_DIR .. "/hourly/" .. dstr .. ".tsv"
+            if not fs.stat(hpath) then hpath = data_dir .. "/hourly/" .. dstr .. ".tsv" end
+            if fs.stat(hpath) then
+                for _, cols in ipairs(C.read_tsv(hpath)) do
+                    if #cols >= 7 then
+                        table.insert(records, {
+                            bidx = bidx,
+                            mac = cols[2]:lower(),
+                            ip = cols[3],
+                            net = cols[4],
+                            ssid = cols[5],
+                            rx = tonumber(cols[6]) or 0,
+                            tx = tonumber(cols[7]) or 0,
+                        })
+                    end
+                end
+            else
+                local ym = dstr:sub(1, 7)
+                local dd = dstr:sub(9, 10)
+                local drows = get_month_daily(ym)[dd]
+                if drows then
+                    for _, cols in ipairs(drows) do
+                        table.insert(records, {
+                            bidx = bidx,
+                            mac = cols[2]:lower(),
+                            ip = cols[3],
+                            net = cols[4],
+                            ssid = cols[5],
+                            rx = tonumber(cols[6]) or 0,
+                            tx = tonumber(cols[7]) or 0,
+                        })
+                    end
+                end
+            end
+        end
+
+    elseif period == "custom" then
+        local f_str = sanitize_date(from_str or date_str)
+        local t_str = sanitize_date(to_str or date_str)
+        if f_str > t_str then f_str, t_str = t_str, f_str end
+        local data_dir = C.get_data_dir()
+
+        if f_str == t_str then
+            -- Single-day custom range: show 24 hourly buckets
+            for h = 0, 23 do
+                local hh = string.format("%02d", h)
+                add_bucket(hh, hh .. ":00")
+            end
+            local hpath = C.TMP_DIR .. "/hourly/" .. f_str .. ".tsv"
+            if not fs.stat(hpath) then hpath = data_dir .. "/hourly/" .. f_str .. ".tsv" end
+            if fs.stat(hpath) then
+                for _, cols in ipairs(C.read_tsv(hpath)) do
+                    if #cols >= 7 then
+                        local bidx = bucket_idx_by_key[cols[1]]
+                        if bidx then
+                            table.insert(records, {
+                                bidx = bidx,
+                                mac = cols[2]:lower(),
+                                ip = cols[3],
+                                net = cols[4],
+                                ssid = cols[5],
+                                rx = tonumber(cols[6]) or 0,
+                                tx = tonumber(cols[7]) or 0,
+                            })
+                        end
+                    end
+                end
+            else
+                -- Fallback to daily rollup if older than 120d
+                local ym, dd = f_str:sub(1, 7), f_str:sub(9, 10)
+                local dpath = data_dir .. "/daily/" .. ym .. ".tsv"
+                for _, cols in ipairs(C.read_tsv(dpath)) do
+                    if #cols >= 7 and cols[1] == dd then
+                        table.insert(records, {
+                            bidx = 1,
+                            mac = cols[2]:lower(),
+                            ip = cols[3],
+                            net = cols[4],
+                            ssid = cols[5],
+                            rx = tonumber(cols[6]) or 0,
+                            tx = tonumber(cols[7]) or 0,
+                        })
+                    end
+                end
+            end
+        else
+            local start_ts = date_to_ts(f_str)
+            local end_ts = date_to_ts(t_str)
+            local span_days = math.floor((end_ts - start_ts) / 86400)
+            if span_days > 365 then
+                start_ts = end_ts - (365 * 86400)
+                span_days = 365
+            end
+            local daily_cache = {}
+            local function get_month_daily(ym)
+                if daily_cache[ym] == nil then
+                    local dpath = C.TMP_DIR .. "/daily/" .. ym .. ".tsv"
+                    if not fs.stat(dpath) then dpath = data_dir .. "/daily/" .. ym .. ".tsv" end
+                    local by_dd = {}
+                    for _, cols in ipairs(C.read_tsv(dpath)) do
+                        if #cols >= 7 then
+                            local dd = cols[1]
+                            if not by_dd[dd] then by_dd[dd] = {} end
+                            table.insert(by_dd[dd], cols)
+                        end
+                    end
+                    daily_cache[ym] = by_dd
+                end
+                return daily_cache[ym]
+            end
+
+            for i = 0, span_days do
+                local dts = start_ts + (i * 86400)
+                local dstr = os.date("%Y-%m-%d", dts)
+                local label = os.date("%m/%d", dts)
+                local bidx = add_bucket(dstr, label)
+                local hpath = C.TMP_DIR .. "/hourly/" .. dstr .. ".tsv"
+                if not fs.stat(hpath) then hpath = data_dir .. "/hourly/" .. dstr .. ".tsv" end
+                if fs.stat(hpath) then
+                    for _, cols in ipairs(C.read_tsv(hpath)) do
+                        if #cols >= 7 then
+                            table.insert(records, {
+                                bidx = bidx,
+                                mac = cols[2]:lower(),
+                                ip = cols[3],
+                                net = cols[4],
+                                ssid = cols[5],
+                                rx = tonumber(cols[6]) or 0,
+                                tx = tonumber(cols[7]) or 0,
+                            })
+                        end
+                    end
+                else
+                    local ym, dd = dstr:sub(1, 7), dstr:sub(9, 10)
+                    local drows = get_month_daily(ym)[dd]
+                    if drows then
+                        for _, cols in ipairs(drows) do
+                            table.insert(records, {
+                                bidx = bidx,
+                                mac = cols[2]:lower(),
+                                ip = cols[3],
+                                net = cols[4],
+                                ssid = cols[5],
+                                rx = tonumber(cols[6]) or 0,
+                                tx = tonumber(cols[7]) or 0,
+                            })
+                        end
+                    end
+                end
+            end
+        end
+
+    else
+        -- "nlbw_month": full current nlbwmon accounting period (includes all traffic before NetGlass install!)
+        local nlbw = C.query_nlbw("ip,mac")
+        if nlbw and nlbw.data then
+            local col = {}
+            for i, cname in ipairs(nlbw.columns or {}) do col[cname] = i end
+            local i_mac = col["mac"] or 1
+            local i_ip  = col["ip"] or 2
+            local i_rx  = col["rx_bytes"] or 4
+            local i_tx  = col["tx_bytes"] or 6
+
+            -- Create buckets per logical network + SSID for visual comparison bar chart
+            for _, row in ipairs(nlbw.data) do
+                local mac = (row[i_mac] or ""):lower()
+                local ip = row[i_ip] or ""
+                local rx = tonumber(row[i_rx]) or 0
+                local tx = tonumber(row[i_tx]) or 0
+                if mac ~= "" and mac ~= "00:00:00:00:00:00" and ip ~= "" and (rx > 0 or tx > 0) then
+                    local net = C.ip_to_network(ip, topo)
+                    local ssid = resolve_nlbw_ssid(mac, net, online_wifi, live_data, topo)
+                    local bidx = bucket_idx_by_key[ssid]
+                    if not bidx then
+                        bidx = add_bucket(ssid, ssid)
+                    end
+                    table.insert(records, {
+                        bidx = bidx,
+                        mac = mac,
+                        ip = ip,
+                        net = net,
+                        ssid = ssid,
+                        rx = rx,
+                        tx = tx,
+                    })
+                end
+            end
+        end
+    end
+
+    return buckets, records
+end
+
+-- Aggregate summary response
+local function handle_summary(params)
+    local period = params.period or "day"
+    if period ~= "hour" and period ~= "day" and period ~= "week" and period ~= "month" and period ~= "quarter" and period ~= "custom" and period ~= "nlbw_month" then
+        period = "day"
+    end
+    local date_str = sanitize_date(params.date)
+    local from_str = sanitize_date(params.from or date_str)
+    local to_str = sanitize_date(params.to or date_str)
+    if from_str > to_str then from_str, to_str = to_str, from_str end
+    local net_filter = params.net or "all"
+
+    local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local live_data = C.read_json(C.LIVE_FILE) or {}
+    local router_macs = C.get_router_macs()
+    local show_router = (params.show_router == "1")
+    local block_map = FW.get_mac_block_map()
+
+    local buckets, records = load_period_data(period, date_str, topo, online_wifi, live_data, from_str, to_str)
+
+    local total_rx, total_tx = 0, 0
+    local by_net = {}
+    local by_ssid = {}
+    local dev_map = {} -- dev_key -> merged device object
+
+    local function ensure_dev(mac, dkey)
+        local d = dev_map[dkey]
+        if not d then
+            d = build_device_meta(mac, hosts, aliases, online_wifi, live_data, topo)
+            d.dev_key = dkey
+            d.rx = 0
+            d.tx = 0
+            d.total = 0
+            d.ips_set = {}
+            d.macs_set = {}
+            d.networks = {}
+            d.ssids = {}
+            d.is_random_mac = C.is_random_mac(mac)
+            dev_map[dkey] = d
+        else
+            -- Prefer online or named/real MAC as primary representative
+            local w = online_wifi[mac]
+            if w and not d.online then
+                d.online = true
+                d.current_ssid = w.ssid
+                d.current_band = w.band
+                d.current_net = w.network
+                d.signal = w.signal
+                d.rx_mbps = w.rx_mbps
+                d.tx_mbps = w.tx_mbps
+                d.mac = mac
+            end
+            local lr = live_data.dev_live_rates and live_data.dev_live_rates[mac]
+            if lr then
+                d.live_rx_bps = (d.live_rx_bps or 0) + (lr.rx_bps or 0)
+                d.live_tx_bps = (d.live_tx_bps or 0) + (lr.tx_bps or 0)
+            end
+            local ls = live_data.last_seen and live_data.last_seen[mac] or 0
+            if ls > (d.last_seen or 0) then d.last_seen = ls end
+            if C.is_random_mac(mac) then d.is_random_mac = true end
+        end
+        d.macs_set[mac] = true
+        return d
+    end
+
+    for _, r in ipairs(records) do
+        if show_router or not router_macs[r.mac] then
+            -- Always compute unfiltered network/ssid totals for the summary pills
+            if not by_net[r.net] then by_net[r.net] = { rx = 0, tx = 0, total = 0 } end
+            by_net[r.net].rx = by_net[r.net].rx + r.rx
+            by_net[r.net].tx = by_net[r.net].tx + r.tx
+            by_net[r.net].total = by_net[r.net].total + r.rx + r.tx
+
+            if not by_ssid[r.ssid] then
+                local sinfo = topo.ssid_map[r.ssid]
+                by_ssid[r.ssid] = {
+                    ssid = r.ssid,
+                    net = r.net,
+                    band = sinfo and sinfo.band or "",
+                    rx = 0, tx = 0, total = 0,
+                }
+            end
+            by_ssid[r.ssid].rx = by_ssid[r.ssid].rx + r.rx
+            by_ssid[r.ssid].tx = by_ssid[r.ssid].tx + r.tx
+            by_ssid[r.ssid].total = by_ssid[r.ssid].total + r.rx + r.tx
+
+            if matches_net_filter(net_filter, r.net, r.ssid) then
+                total_rx = total_rx + r.rx
+                total_tx = total_tx + r.tx
+
+                local b = buckets[r.bidx]
+                if b then
+                    b.rx = b.rx + r.rx
+                    b.tx = b.tx + r.tx
+                    b.by_net[r.net] = (b.by_net[r.net] or 0) + r.rx + r.tx
+                end
+
+                local dkey = C.resolve_device_key(r.mac, hosts, aliases)
+                local d = ensure_dev(r.mac, dkey)
+                d.rx = d.rx + r.rx
+                d.tx = d.tx + r.tx
+                d.total = d.total + r.rx + r.tx
+                if r.ip ~= "" then d.ips_set[r.ip] = true end
+
+                if not d.networks[r.net] then d.networks[r.net] = { rx = 0, tx = 0, total = 0 } end
+                d.networks[r.net].rx = d.networks[r.net].rx + r.rx
+                d.networks[r.net].tx = d.networks[r.net].tx + r.tx
+                d.networks[r.net].total = d.networks[r.net].total + r.rx + r.tx
+
+                if not d.ssids[r.ssid] then
+                    local sinfo = topo.ssid_map[r.ssid]
+                    d.ssids[r.ssid] = {
+                        ssid = r.ssid,
+                        net = r.net,
+                        band = sinfo and sinfo.band or "",
+                        rx = 0, tx = 0, total = 0,
+                    }
+                end
+                d.ssids[r.ssid].rx = d.ssids[r.ssid].rx + r.rx
+                d.ssids[r.ssid].tx = d.ssids[r.ssid].tx + r.tx
+                d.ssids[r.ssid].total = d.ssids[r.ssid].total + r.rx + r.tx
+            end
+        end
+    end
+
+    -- Also include currently online Wi-Fi clients matching the filter even if 0 bytes in this bucket
+    if period == "hour" or period == "day" then
+        local arp = C.get_arp_table()
+        for mac, w in pairs(online_wifi) do
+            if (show_router or not router_macs[mac]) and matches_net_filter(net_filter, w.network, w.ssid) then
+                local dkey = C.resolve_device_key(mac, hosts, aliases)
+                local existed = dev_map[dkey] ~= nil
+                local d = ensure_dev(mac, dkey)
+                if arp[mac] and arp[mac].ip then d.ips_set[arp[mac].ip] = true end
+                if not existed then
+                    d.networks[w.network] = { rx = 0, tx = 0, total = 0 }
+                    d.ssids[w.ssid] = { ssid = w.ssid, net = w.network, band = w.band, rx = 0, tx = 0, total = 0 }
+                end
+            end
+        end
+    end
+
+    -- Convert dev_map to sorted list
+    local devices = {}
+    for _, d in pairs(dev_map) do
+        local ips = {}
+        for ip in pairs(d.ips_set) do table.insert(ips, ip) end
+        table.sort(ips)
+        d.ips = ips
+        d.ips_set = nil
+
+        local macs_list = {}
+        local blk_seen = {}
+        local blocks = {}
+        for m in pairs(d.macs_set) do
+            table.insert(macs_list, m)
+            local bl = block_map[m]
+            if bl then
+                for _, br in ipairs(bl) do
+                    if not blk_seen[br.id] then
+                        blk_seen[br.id] = true
+                        table.insert(blocks, {
+                            id = br.id,
+                            network = br.network,
+                            type = br.type,
+                            app_count = #(br.apps or {}) + #(br.domains or {}),
+                            dl_kbps = br.dl_kbps,
+                            ul_kbps = br.ul_kbps,
+                            limit_mb = br.limit_mb,
+                            quota_period = br.quota_period,
+                            used_bytes = br.used_bytes,
+                            limit_bytes = br.limit_bytes,
+                            pct = br.pct,
+                            enforced = br.enforced,
+                            start_time = br.start_time,
+                            end_time = br.end_time,
+                        })
+                    end
+                end
+            end
+        end
+        table.sort(macs_list)
+        d.macs = macs_list
+        d.merged_count = #macs_list
+        d.macs_set = nil
+        d.blocks = blocks
+
+        local ssid_list = {}
+        for _, s in pairs(d.ssids) do table.insert(ssid_list, s) end
+        table.sort(ssid_list, function(a, b) return a.total > b.total end)
+        d.ssid_list = ssid_list
+        d.ssids = nil
+
+        table.insert(devices, d)
+    end
+    table.sort(devices, function(a, b)
+        if a.total ~= b.total then return a.total > b.total end
+        if a.online ~= b.online then return a.online end
+        return a.name < b.name
+    end)
+
+    -- Compute quick nlbw_month_total so UI can offer 1-tap switch if today just started
+    local nlbw_month_total = 0
+    if period ~= "nlbw_month" then
+        local nlbw = C.query_nlbw("ip,mac")
+        if nlbw and nlbw.data then
+            local col = {}
+            for i, cname in ipairs(nlbw.columns or {}) do col[cname] = i end
+            local i_rx = col["rx_bytes"] or 4
+            local i_tx = col["tx_bytes"] or 6
+            for _, row in ipairs(nlbw.data) do
+                nlbw_month_total = nlbw_month_total + (tonumber(row[i_rx]) or 0) + (tonumber(row[i_tx]) or 0)
+            end
+        end
+    else
+        nlbw_month_total = total_rx + total_tx
+    end
+
+    -- Build clean topology summary for UI filters & Networks tab
+    local lan_list = {}
+    for name, n in pairs(topo.lan_nets) do
+        local online_cnt = 0
+        for _, w in pairs(online_wifi) do
+            if w.network == name then online_cnt = online_cnt + 1 end
+        end
+        local nt = by_net[name] or { rx = 0, tx = 0, total = 0 }
+        table.insert(lan_list, {
+            name = name,
+            label = n.label,
+            short_label = n.short_label,
+            cidr = n.cidr,
+            device = n.device,
+            ssids = n.ssids,
+            online_count = online_cnt,
+            rx = nt.rx,
+            tx = nt.tx,
+            total = nt.total,
+        })
+    end
+    table.sort(lan_list, function(a, b) return a.name < b.name end)
+
+    local ssid_list = {}
+    for ifname, w in pairs(topo.wifi_ifaces) do
+        local cnt = 0
+        for _, c in pairs(online_wifi) do
+            if c.ifname == ifname then cnt = cnt + 1 end
+        end
+        local st = by_ssid[w.ssid] or { rx = 0, tx = 0, total = 0 }
+        local irate = (live_data.iface_rates and live_data.iface_rates[ifname]) or { rx_bps = 0, tx_bps = 0 }
+        -- Note: on AP wifi interface, AP tx = client download, AP rx = client upload
+        table.insert(ssid_list, {
+            ifname = ifname,
+            ssid = w.ssid,
+            band = w.band,
+            channel = w.channel,
+            network = w.network,
+            online_count = cnt,
+            rx = st.rx,
+            tx = st.tx,
+            total = st.total,
+            live_dl_bps = irate.tx_bps or 0,
+            live_ul_bps = irate.rx_bps or 0,
+        })
+    end
+    table.sort(ssid_list, function(a, b)
+        if a.network ~= b.network then return a.network < b.network end
+        return a.ssid < b.ssid
+    end)
+
+    local data_dir, storage_type, storage_mount = C.get_data_dir()
+    local alerts_list = C.read_json(C.ALERTS_FILE) or {}
+    local unread_alerts = 0
+    for _, al in ipairs(alerts_list) do
+        if not al.read then unread_alerts = unread_alerts + 1 end
+    end
+
+    send_json({
+        period = period,
+        date = date_str,
+        from = from_str,
+        to = to_str,
+        today = os.date("%Y-%m-%d"),
+        now = os.time(),
+        net_filter = net_filter,
+        unread_alerts = unread_alerts,
+        totals = {
+            rx = total_rx,
+            tx = total_tx,
+            total = total_rx + total_tx,
+            by_net = by_net,
+            nlbw_month_total = nlbw_month_total,
+        },
+        timeline = buckets,
+        devices = devices,
+        networks = {
+            lans = lan_list,
+            ssids = ssid_list,
+            wans = live_data.wan_speeds or topo.wan_nets,
+        },
+        live = {
+            wan_rx_bps = live_data.wan_rx_bps or 0,
+            wan_tx_bps = live_data.wan_tx_bps or 0,
+            online_count = (function() local c = 0; for _ in pairs(online_wifi) do c = c + 1 end; return c end)(),
+            ts = live_data.ts or os.time(),
+        },
+        storage = {
+            type = storage_type,
+            mount = storage_mount,
+            data_dir = data_dir,
+            fs = C.get_fs_info(storage_mount),
+        },
+    })
+end
+
+-- Deep-dive details for a single device (MAC)
+local function handle_device(params)
+    local mac = (params.mac or ""):lower()
+    if not C.is_valid_mac(mac) then
+        send_json({ error = "invalid_mac" }, "400 Bad Request")
+        return
+    end
+
+    local period = params.period or "day"
+    local date_str = sanitize_date(params.date)
+    local from_str = sanitize_date(params.from or date_str)
+    local to_str = sanitize_date(params.to or date_str)
+    if from_str > to_str then from_str, to_str = to_str, from_str end
+    local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local live_data = C.read_json(C.LIVE_FILE) or {}
+
+    local buckets, records = load_period_data(period, date_str, topo, online_wifi, live_data, from_str, to_str)
+
+    -- Discover all MACs belonging to the same merged device group
+    local all_seen_macs = {}
+    for _, r in ipairs(records) do all_seen_macs[r.mac] = true end
+    for m in pairs(online_wifi) do all_seen_macs[m] = true end
+    local group_macs, dev_key = C.get_group_macs(mac, all_seen_macs, hosts, aliases)
+    local group_set = {}
+    for _, m in ipairs(group_macs) do group_set[m] = true end
+
+    -- Pick online representative if any MAC in group is online
+    local rep_mac = mac
+    for _, m in ipairs(group_macs) do
+        if online_wifi[m] then rep_mac = m break end
+    end
+    local meta = build_device_meta(rep_mac, hosts, aliases, online_wifi, live_data, topo)
+    meta.dev_key = dev_key
+    meta.macs = group_macs
+    meta.merged_count = #group_macs
+    meta.is_random_mac = false
+    for _, m in ipairs(group_macs) do
+        if C.is_random_mac(m) then meta.is_random_mac = true end
+    end
+
+    local rx_tot, tx_tot = 0, 0
+    local by_net = {}
+    local by_ssid = {}
+    local ips_set = {}
+
+    for _, r in ipairs(records) do
+        if group_set[r.mac] then
+            rx_tot = rx_tot + r.rx
+            tx_tot = tx_tot + r.tx
+            if r.ip ~= "" then ips_set[r.ip] = true end
+            local b = buckets[r.bidx]
+            if b then
+                b.rx = b.rx + r.rx
+                b.tx = b.tx + r.tx
+            end
+            if not by_net[r.net] then by_net[r.net] = { net = r.net, rx = 0, tx = 0, total = 0 } end
+            by_net[r.net].rx = by_net[r.net].rx + r.rx
+            by_net[r.net].tx = by_net[r.net].tx + r.tx
+            by_net[r.net].total = by_net[r.net].total + r.rx + r.tx
+
+            if not by_ssid[r.ssid] then
+                local sinfo = topo.ssid_map[r.ssid]
+                by_ssid[r.ssid] = { ssid = r.ssid, net = r.net, band = sinfo and sinfo.band or "", rx = 0, tx = 0, total = 0 }
+            end
+            by_ssid[r.ssid].rx = by_ssid[r.ssid].rx + r.rx
+            by_ssid[r.ssid].tx = by_ssid[r.ssid].tx + r.tx
+            by_ssid[r.ssid].total = by_ssid[r.ssid].total + r.rx + r.tx
+        end
+    end
+
+    -- Per-protocol breakdown from nlbwmon (current month) across all merged MACs
+    local protos_map = {}
+    local nlbw_p = C.query_nlbw("mac,ip,layer7")
+    if nlbw_p and nlbw_p.data then
+        local col = {}
+        for i, cname in ipairs(nlbw_p.columns or {}) do col[cname] = i end
+        local i_mac = col["mac"] or 3
+        local i_ip  = col["ip"] or 4
+        local i_rx  = col["rx_bytes"] or 6
+        local i_tx  = col["tx_bytes"] or 8
+        local i_l7  = col["layer7"] or 10
+        local i_proto = col["proto"] or 1
+        local i_port = col["port"] or 2
+
+        for _, row in ipairs(nlbw_p.data) do
+            local rmac = (row[i_mac] or ""):lower()
+            if group_set[rmac] then
+                local ip = row[i_ip] or ""
+                if ip ~= "" then ips_set[ip] = true end
+                local l7 = row[i_l7]
+                if not l7 or l7 == "" then
+                    local pr = row[i_proto] or "Other"
+                    local pt = tonumber(row[i_port]) or 0
+                    l7 = pt > 0 and (pr .. "/" .. tostring(pt)) or pr
+                end
+                local rx = tonumber(row[i_rx]) or 0
+                local tx = tonumber(row[i_tx]) or 0
+                if not protos_map[l7] then protos_map[l7] = { name = l7, rx = 0, tx = 0, total = 0 } end
+                protos_map[l7].rx = protos_map[l7].rx + rx
+                protos_map[l7].tx = protos_map[l7].tx + tx
+                protos_map[l7].total = protos_map[l7].total + rx + tx
+            end
+        end
+    end
+
+    local protocols = {}
+    for _, v in pairs(protos_map) do table.insert(protocols, v) end
+    table.sort(protocols, function(a, b) return a.total > b.total end)
+    while #protocols > 12 do table.remove(protocols) end
+
+    local ssid_list = {}
+    for _, s in pairs(by_ssid) do table.insert(ssid_list, s) end
+    table.sort(ssid_list, function(a, b) return a.total > b.total end)
+
+    local net_list = {}
+    for _, n in pairs(by_net) do
+        local info = topo.lan_nets[n.net]
+        n.label = info and info.label or n.net
+        table.insert(net_list, n)
+    end
+    table.sort(net_list, function(a, b) return a.total > b.total end)
+
+    local ips = {}
+    for ip in pairs(ips_set) do table.insert(ips, ip) end
+    table.sort(ips)
+    meta.ips = ips
+
+    -- Detailed MAC list for merge/unmerge UI
+    local macs_detail = {}
+    for _, m in ipairs(group_macs) do
+        local w = online_wifi[m]
+        table.insert(macs_detail, {
+            mac = m,
+            random = C.is_random_mac(m),
+            online = w ~= nil,
+            ssid = w and w.ssid or "",
+            hostname = hosts[m] or "",
+        })
+    end
+
+    -- Rules currently targeting any MAC in this device group
+    local rules_doc = FW.load_rules()
+    local dyn_state = FW.evaluate_dynamic_rules(false)
+    local dev_rules = {}
+    for _, rule in ipairs(rules_doc.blocks or {}) do
+        local match = false
+        for _, rm in ipairs(rule.macs or {}) do
+            if group_set[rm:lower()] then match = true break end
+        end
+        if match then
+            table.insert(dev_rules, rule)
+        end
+    end
+
+    -- Available LAN networks for per-network blocking selector
+    local avail_nets = {}
+    for name, n in pairs(topo.lan_nets) do
+        table.insert(avail_nets, { name = name, label = n.label, short_label = n.short_label })
+    end
+    table.sort(avail_nets, function(a, b) return a.name < b.name end)
+
+    send_json({
+        device = meta,
+        macs_detail = macs_detail,
+        period = period,
+        date = date_str,
+        totals = { rx = rx_tot, tx = tx_tot, total = rx_tot + tx_tot },
+        timeline = buckets,
+        by_network = net_list,
+        by_ssid = ssid_list,
+        protocols = protocols,
+        rules = dev_rules,
+        dynamic_state = dyn_state,
+        app_catalog = FW.APP_CATALOG,
+        avail_nets = avail_nets,
+        has_string = FW.has_string_match(),
+    })
+end
+
+-- Ultra-fast live status & speed ring (supports true 1s / 3s / 5s real-time polling)
+local function handle_live()
+    local now = os.time()
+    local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local arp = C.get_arp_table()
+    local live_data = C.read_json(C.LIVE_FILE) or {}
+
+    -- Compute instant 1s-resolution deltas directly from /proc/net/dev + hostapd
+    local instant_path = C.TMP_DIR .. "/live_instant.json"
+    local prev = C.read_json(instant_path)
+    local dev_bytes = C.get_net_dev_bytes()
+    local wan_rx_bps = live_data.wan_rx_bps or 0
+    local wan_tx_bps = live_data.wan_tx_bps or 0
+    local wan_speeds = live_data.wan_speeds or topo.wan_nets
+    local dev_live_rates = live_data.dev_live_rates or {}
+
+    local curr_clients = {}
+    for mac, w in pairs(online_wifi) do
+        curr_clients[mac] = { rx = w.client_rx_bytes or 0, tx = w.client_tx_bytes or 0 }
+    end
+
+    if prev and prev.ts and (now - prev.ts) >= 1 and (now - prev.ts) <= 15 then
+        local dt = now - prev.ts
+        local w_rx, w_tx = 0, 0
+        local ws = {}
+        for wname, winfo in pairs(topo.wan_nets) do
+            local cdev = dev_bytes[winfo.device]
+            local pdev = prev.devs and prev.devs[winfo.device]
+            local rbps, tbps = 0, 0
+            if cdev and pdev then
+                rbps = cdev.rx >= pdev.rx and math.floor((cdev.rx - pdev.rx) / dt) or 0
+                tbps = cdev.tx >= pdev.tx and math.floor((cdev.tx - pdev.tx) / dt) or 0
+            end
+            ws[wname] = { name = wname, device = winfo.device, up = winfo.up, rx_bps = rbps, tx_bps = tbps }
+            if winfo.up then
+                w_rx = w_rx + rbps
+                w_tx = w_tx + tbps
+            end
+        end
+        wan_rx_bps, wan_tx_bps, wan_speeds = w_rx, w_tx, ws
+
+        for mac, cb in pairs(curr_clients) do
+            local pb = prev.clients and prev.clients[mac]
+            if pb then
+                dev_live_rates[mac] = {
+                    rx_bps = cb.rx >= pb.rx and math.floor((cb.rx - pb.rx) / dt) or 0,
+                    tx_bps = cb.tx >= pb.tx and math.floor((cb.tx - pb.tx) / dt) or 0,
+                }
+            end
+        end
+    end
+
+    if not prev or not prev.ts or (now - prev.ts) >= 1 then
+        C.write_json(instant_path, { ts = now, devs = dev_bytes, clients = curr_clients })
+    end
+
+    live_data.dev_live_rates = dev_live_rates
+
+    local speed_history = {}
+    for _, cols in ipairs(C.read_tsv(C.SPEED_FILE)) do
+        if #cols >= 3 then
+            table.insert(speed_history, {
+                ts = tonumber(cols[1]) or 0,
+                rx_bps = tonumber(cols[2]) or 0,
+                tx_bps = tonumber(cols[3]) or 0,
+            })
+        end
+    end
+    -- Append latest instant point if newer than collector's last ring entry
+    local last_pt = speed_history[#speed_history]
+    if not last_pt or now > last_pt.ts then
+        table.insert(speed_history, { ts = now, rx_bps = wan_rx_bps, tx_bps = wan_tx_bps })
+    end
+
+    local online_clients = {}
+    for mac, w in pairs(online_wifi) do
+        local m = build_device_meta(mac, hosts, aliases, online_wifi, live_data, topo)
+        m.ip = (arp[mac] and arp[mac].ip) or ""
+        table.insert(online_clients, m)
+    end
+    table.sort(online_clients, function(a, b)
+        local ra = (a.live_rx_bps or 0) + (a.live_tx_bps or 0)
+        local rb = (b.live_rx_bps or 0) + (b.live_tx_bps or 0)
+        if ra ~= rb then return ra > rb end
+        return (a.signal or -100) > (b.signal or -100)
+    end)
+
+    send_json({
+        ts = now,
+        wan_rx_bps = wan_rx_bps,
+        wan_tx_bps = wan_tx_bps,
+        wan_speeds = wan_speeds,
+        speed_history = speed_history,
+        online_clients = online_clients,
+        dev_live_rates = dev_live_rates,
+    })
+end
+
+-- Save custom device alias & icon (applies across all MACs in the same merged group)
+local function handle_rename(params)
+    local mac = (params.mac or ""):lower()
+    if not C.is_valid_mac(mac) then
+        send_json({ error = "invalid_mac" }, "400 Bad Request")
+        return
+    end
+    local name = (params.name or ""):gsub("[%c\t\r\n]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if #name > 64 then name = name:sub(1, 64) end
+
+    local valid_icons = {
+        phone = true, laptop = true, tv = true, iot = true,
+        tablet = true, router = true, device = true, [""] = true
+    }
+    local icon = params.icon or ""
+    if not valid_icons[icon] then icon = "device" end
+
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local group_macs = C.get_group_macs(mac, nil, hosts, aliases)
+    local existing_grp = type(aliases[mac]) == "table" and aliases[mac].group or nil
+
+    for _, gm in ipairs(group_macs) do
+        if name == "" and icon == "" and not existing_grp then
+            aliases[gm] = nil
+        else
+            local cur = type(aliases[gm]) == "table" and aliases[gm] or {}
+            aliases[gm] = {
+                name = name,
+                icon = icon,
+                group = cur.group or existing_grp,
+            }
+        end
+    end
+
+    fs.mkdirr(C.ETC_DIR)
+    local ok = C.write_json(C.ALIASES_FILE, aliases)
+    send_json({ ok = ok, mac = mac, macs = group_macs, name = name, icon = icon })
+end
+
+-- Merge a source MAC (and its group) into a target device's MAC group
+local function handle_merge(params)
+    local src = (params.mac or ""):lower()
+    local dst = (params.target_mac or ""):lower()
+    if not C.is_valid_mac(src) or not C.is_valid_mac(dst) or src == dst then
+        send_json({ error = "invalid_mac" }, "400 Bad Request")
+        return
+    end
+
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local src_macs = C.get_group_macs(src, nil, hosts, aliases)
+    local dst_macs = C.get_group_macs(dst, nil, hosts, aliases)
+
+    local dst_a = type(aliases[dst]) == "table" and aliases[dst] or {}
+    local grp_id = (dst_a.group and dst_a.group ~= "" and dst_a.group) or ("g_" .. dst:gsub(":", ""))
+    local grp_name = (dst_a.name and dst_a.name ~= "" and dst_a.name) or (hosts[dst] or dst:upper())
+    local grp_icon = (dst_a.icon and dst_a.icon ~= "" and dst_a.icon) or C.guess_icon(grp_name, dst)
+
+    local merged_set = {}
+    for _, m in ipairs(dst_macs) do merged_set[m] = true end
+    for _, m in ipairs(src_macs) do merged_set[m] = true end
+
+    local all_macs = {}
+    for m in pairs(merged_set) do
+        aliases[m] = { name = grp_name, icon = grp_icon, group = grp_id }
+        table.insert(all_macs, m)
+    end
+    table.sort(all_macs)
+
+    fs.mkdirr(C.ETC_DIR)
+    local ok = C.write_json(C.ALIASES_FILE, aliases)
+
+    -- Also expand any existing firewall rules covering dst or src so newly merged MACs are covered automatically!
+    local rules_doc = FW.load_rules()
+    local fw_changed = false
+    for _, rule in ipairs(rules_doc.blocks or {}) do
+        local touches = false
+        for _, rm in ipairs(rule.macs or {}) do
+            if merged_set[rm:lower()] then touches = true break end
+        end
+        if touches then
+            rule.macs = all_macs
+            rule.label = grp_name
+            fw_changed = true
+        end
+    end
+    if fw_changed then
+        FW.save_rules(rules_doc)
+        FW.apply()
+    end
+
+    send_json({ ok = ok, group = grp_id, name = grp_name, macs = all_macs })
+end
+
+-- Unmerge a single MAC back into a standalone device
+local function handle_unmerge(params)
+    local mac = (params.mac or ""):lower()
+    if not C.is_valid_mac(mac) then
+        send_json({ error = "invalid_mac" }, "400 Bad Request")
+        return
+    end
+    local aliases = C.read_json(C.ALIASES_FILE) or {}
+    aliases[mac] = nil
+    fs.mkdirr(C.ETC_DIR)
+    local ok = C.write_json(C.ALIASES_FILE, aliases)
+    send_json({ ok = ok, mac = mac })
+end
+
+-- List all control rules + live quota/schedule status + app catalog + available networks
+local function handle_rules()
+    local rules_doc = FW.load_rules()
+    local dyn_state = FW.evaluate_dynamic_rules(false)
+    local topo = C.discover_topology()
+    local avail_nets = {}
+    for name, n in pairs(topo.lan_nets) do
+        table.insert(avail_nets, { name = name, label = n.label, short_label = n.short_label })
+    end
+    table.sort(avail_nets, function(a, b) return a.name < b.name end)
+    send_json({
+        blocks = rules_doc.blocks or {},
+        dynamic_state = dyn_state,
+        app_catalog = FW.APP_CATALOG,
+        avail_nets = avail_nets,
+        has_string = FW.has_string_match(),
+    })
+end
+
+-- Create or update any control rule: internet | apps | speed | quota | schedule
+local function handle_save_rule(params)
+    local valid_types = { internet = true, apps = true, speed = true, quota = true, schedule = true }
+    local rule_type = valid_types[params.type] and params.type or "internet"
+    local network = (params.network or "all"):gsub("[^a-zA-Z0-9_%-]", "")
+    if network == "" then network = "all" end
+    local enabled = (params.enabled ~= "0" and params.enabled ~= "false")
+
+    -- Parse MACs (and auto-expand to merged group MACs)
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local mac_set = {}
+    local raw_macs = params.macs or params.mac or ""
+    for m in raw_macs:gmatch("[^,%s]+") do
+        m = m:lower()
+        if C.is_valid_mac(m) then
+            for _, gm in ipairs(C.get_group_macs(m, nil, hosts, aliases)) do
+                mac_set[gm] = true
+            end
+        end
+    end
+    local macs = {}
+    for m in pairs(mac_set) do table.insert(macs, m) end
+    table.sort(macs)
+    if #macs == 0 then
+        send_json({ error = "invalid_mac" }, "400 Bad Request")
+        return
+    end
+
+    local label = (params.label or ""):gsub("[%c\t\r\n]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if label == "" then
+        local a = aliases[macs[1]]
+        label = (type(a) == "table" and a.name) or hosts[macs[1]] or macs[1]:upper()
+    end
+
+    local apps, domains = {}, {}
+    local dl_kbps, ul_kbps = 0, 0
+    local quota_period, limit_mb, on_exceed, throttle_kbps = "day", 0, "block", 512
+    local start_time, end_time = "23:00", "06:00"
+
+    if rule_type == "apps" then
+        local app_seen, dom_seen = {}, {}
+        if params.apps and params.apps ~= "" then
+            for aid in params.apps:gmatch("[^,%s]+") do
+                aid = aid:lower():gsub("[^a-z0-9_]", "")
+                if aid ~= "" and not app_seen[aid] then
+                    app_seen[aid] = true
+                    table.insert(apps, aid)
+                end
+            end
+        end
+        if params.domains and params.domains ~= "" then
+            for d in params.domains:gmatch("[^,%s;\n]+") do
+                local sd = FW.sanitize_domain(d)
+                if sd and not dom_seen[sd] then
+                    dom_seen[sd] = true
+                    table.insert(domains, sd)
+                end
+            end
+        end
+        if #apps == 0 and #domains == 0 then
+            send_json({ error = "no_apps_or_domains" }, "400 Bad Request")
+            return
+        end
+    elseif rule_type == "speed" then
+        dl_kbps = math.max(0, math.min(1000000, math.floor(tonumber(params.dl_kbps) or 0)))
+        ul_kbps = math.max(0, math.min(1000000, math.floor(tonumber(params.ul_kbps) or 0)))
+        if dl_kbps == 0 and ul_kbps == 0 then
+            send_json({ error = "invalid_speed" }, "400 Bad Request")
+            return
+        end
+    elseif rule_type == "quota" then
+        local qp = params.quota_period or "day"
+        quota_period = (qp == "day" or qp == "week" or qp == "month") and qp or "day"
+        limit_mb = math.max(1, math.min(1048576, math.floor(tonumber(params.limit_mb) or 0)))
+        if limit_mb < 1 then
+            send_json({ error = "invalid_quota" }, "400 Bad Request")
+            return
+        end
+        on_exceed = (params.on_exceed == "throttle") and "throttle" or "block"
+        throttle_kbps = math.max(64, math.min(100000, math.floor(tonumber(params.throttle_kbps) or 512)))
+    elseif rule_type == "schedule" then
+        start_time = FW.sanitize_hhmm(params.start_time)
+        end_time = FW.sanitize_hhmm(params.end_time)
+        if not start_time or not end_time or start_time == end_time then
+            send_json({ error = "invalid_schedule" }, "400 Bad Request")
+            return
+        end
+    end
+
+    local rules_doc = FW.load_rules()
+    local rule_id = (params.id or ""):gsub("[^a-zA-Z0-9_%-]", "")
+    local updated = nil
+
+    -- Update existing rule if same id OR same (primary mac + network + type + quota_period)
+    for _, r in ipairs(rules_doc.blocks) do
+        local same_id = (rule_id ~= "" and r.id == rule_id)
+        local same_slot = (r.type == rule_type and (r.network or "all") == network and r.macs and r.macs[1] == macs[1])
+        if same_slot and rule_type == "quota" and (r.quota_period or "day") ~= quota_period then
+            same_slot = false
+        end
+        if same_id or same_slot then
+            r.macs = macs
+            r.label = label
+            r.network = network
+            r.type = rule_type
+            r.apps = apps
+            r.domains = domains
+            r.dl_kbps = dl_kbps
+            r.ul_kbps = ul_kbps
+            r.quota_period = quota_period
+            r.limit_mb = limit_mb
+            r.on_exceed = on_exceed
+            r.throttle_kbps = throttle_kbps
+            r.start_time = start_time
+            r.end_time = end_time
+            r.enabled = enabled
+            r.updated_at = os.time()
+            updated = r
+            break
+        end
+    end
+
+    if not updated then
+        updated = {
+            id = "r_" .. tostring(os.time()) .. "_" .. tostring(#rules_doc.blocks + 1),
+            macs = macs,
+            label = label,
+            network = network,
+            type = rule_type,
+            apps = apps,
+            domains = domains,
+            dl_kbps = dl_kbps,
+            ul_kbps = ul_kbps,
+            quota_period = quota_period,
+            limit_mb = limit_mb,
+            on_exceed = on_exceed,
+            throttle_kbps = throttle_kbps,
+            start_time = start_time,
+            end_time = end_time,
+            enabled = enabled,
+            created_at = os.time(),
+        }
+        table.insert(rules_doc.blocks, updated)
+    end
+
+    FW.save_rules(rules_doc)
+    local dyn = FW.evaluate_dynamic_rules(false)
+    local ok, cnt, hs = FW.apply(dyn)
+    send_json({ ok = ok, rule = updated, dynamic_state = dyn[updated.id], applied_rules = cnt, has_string = hs })
+end
+
+-- Toggle rule enabled/disabled
+local function handle_toggle_rule(params)
+    local id = (params.id or ""):gsub("[^a-zA-Z0-9_%-]", "")
+    local rules_doc = FW.load_rules()
+    local found = nil
+    for _, r in ipairs(rules_doc.blocks) do
+        if r.id == id then
+            r.enabled = not (r.enabled ~= false)
+            found = r
+            break
+        end
+    end
+    if not found then
+        send_json({ error = "not_found" }, "404 Not Found")
+        return
+    end
+    FW.save_rules(rules_doc)
+    local dyn = FW.evaluate_dynamic_rules(false)
+    local ok, cnt = FW.apply(dyn)
+    send_json({ ok = ok, rule = found, applied_rules = cnt })
+end
+
+-- Delete a rule by id
+local function handle_delete_rule(params)
+    local id = (params.id or ""):gsub("[^a-zA-Z0-9_%-]", "")
+    local rules_doc = FW.load_rules()
+    local kept = {}
+    local deleted = false
+    for _, r in ipairs(rules_doc.blocks) do
+        if r.id == id then
+            deleted = true
+        else
+            table.insert(kept, r)
+        end
+    end
+    rules_doc.blocks = kept
+    FW.save_rules(rules_doc)
+    local dyn = FW.evaluate_dynamic_rules(false)
+    local ok, cnt = FW.apply(dyn)
+    send_json({ ok = ok, deleted = deleted, applied_rules = cnt })
+end
+
+-- Kick / temporarily disconnect an online Wi-Fi client via hostapd ubus
+local function handle_kick(params)
+    local mac = (params.mac or ""):lower()
+    if not C.is_valid_mac(mac) then
+        send_json({ error = "invalid_mac" }, "400 Bad Request")
+        return
+    end
+    local ban_ms = math.max(2000, math.min(60000, math.floor(tonumber(params.ban_ms) or 10000)))
+    local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local group_macs = C.get_group_macs(mac, online_wifi, hosts, aliases)
+
+    local ubus_mod = require "ubus"
+    local conn = ubus_mod.connect()
+    local kicked = 0
+    if conn then
+        for _, gm in ipairs(group_macs) do
+            local w = online_wifi[gm]
+            if w and w.ifname then
+                conn:call("hostapd." .. w.ifname, "del_client", {
+                    addr = gm,
+                    reason = 5,
+                    deauth = true,
+                    ban_time = ban_ms,
+                })
+                kicked = kicked + 1
+            end
+        end
+        conn:close()
+    end
+    send_json({ ok = kicked > 0, kicked = kicked, ban_ms = ban_ms })
+end
+
+-- Alerts feed API
+local function handle_alerts()
+    local alerts = C.read_json(C.ALERTS_FILE)
+    if type(alerts) ~= "table" then alerts = {} end
+    local unread = 0
+    for _, a in ipairs(alerts) do
+        if not a.read then unread = unread + 1 end
+    end
+    send_json({ alerts = alerts, unread = unread })
+end
+
+local function handle_alerts_read()
+    local alerts = C.read_json(C.ALERTS_FILE)
+    if type(alerts) ~= "table" then alerts = {} end
+    for _, a in ipairs(alerts) do a.read = true end
+    C.write_json(C.ALERTS_FILE, alerts)
+    send_json({ ok = true, unread = 0 })
+end
+
+local function handle_alerts_clear()
+    C.write_json(C.ALERTS_FILE, {})
+    local data_dir = C.get_data_dir()
+    C.write_json(data_dir .. "/alerts.json", {})
+    send_json({ ok = true, unread = 0 })
+end
+
+-- Flush RAM history to persistent storage immediately
+local function handle_flush()
+    os.execute("/usr/bin/lua /usr/lib/netglass/collector.lua --flush >/dev/null 2>&1")
+    local data_dir, storage_type, storage_mount = C.get_data_dir()
+    send_json({
+        ok = true,
+        ts = os.time(),
+        storage = {
+            type = storage_type,
+            mount = storage_mount,
+            data_dir = data_dir,
+            fs = C.get_fs_info(storage_mount),
+        }
+    })
+end
+
+-- Export CSV report
+local function handle_export_csv(params)
+    local period = params.period or "day"
+    local date_str = sanitize_date(params.date)
+    local from_str = sanitize_date(params.from or date_str)
+    local to_str = sanitize_date(params.to or date_str)
+    if from_str > to_str then from_str, to_str = to_str, from_str end
+    local net_filter = params.net or "all"
+    local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    local live_data = C.read_json(C.LIVE_FILE) or {}
+    local router_macs = C.get_router_macs()
+    local _, records = load_period_data(period, date_str, topo, online_wifi, live_data, from_str, to_str)
+
+    local agg = {}
+    for _, r in ipairs(records) do
+        if not router_macs[r.mac] and matches_net_filter(net_filter, r.net, r.ssid) then
+            local dkey = C.resolve_device_key(r.mac, hosts, aliases)
+            local k = dkey .. "|" .. r.net .. "|" .. r.ssid
+            if not agg[k] then
+                local meta = build_device_meta(r.mac, hosts, aliases, online_wifi, live_data, topo)
+                agg[k] = { mac = r.mac, name = meta.name, ip = r.ip, net = r.net, ssid = r.ssid, rx = 0, tx = 0 }
+            end
+            agg[k].rx = agg[k].rx + r.rx
+            agg[k].tx = agg[k].tx + r.tx
+        end
+    end
+
+    local rows = {}
+    for _, v in pairs(agg) do table.insert(rows, v) end
+    table.sort(rows, function(a, b) return (a.rx + a.tx) > (b.rx + b.tx) end)
+
+    local fname_suffix = period == "custom" and (from_str .. "_to_" .. to_str) or (period .. "-" .. date_str)
+    io.write("Status: 200 OK\r\n")
+    io.write("Content-Type: text/csv; charset=utf-8\r\n")
+    io.write("Content-Disposition: attachment; filename=\"netglass-" .. fname_suffix .. ".csv\"\r\n")
+    io.write("\r\n")
+    io.write("\239\187\191") -- UTF-8 BOM for Arabic Excel support
+    io.write("Device,MAC,IP,Network,SSID,Download_MB,Upload_MB,Total_MB\n")
+    for _, r in ipairs(rows) do
+        local safe_name = '"' .. (r.name or ""):gsub('"', '""') .. '"'
+        local safe_ssid = '"' .. (r.ssid or ""):gsub('"', '""') .. '"'
+        io.write(string.format("%s,%s,%s,%s,%s,%.2f,%.2f,%.2f\n",
+            safe_name, r.mac, r.ip, r.net, safe_ssid,
+            r.rx / 1048576, r.tx / 1048576, (r.rx + r.tx) / 1048576))
+    end
+end
+
+-- Main router
+local params = parse_query(os.getenv("QUERY_STRING") or "")
+if os.getenv("REQUEST_METHOD") == "POST" then
+    local clen = tonumber(os.getenv("CONTENT_LENGTH") or "0") or 0
+    if clen > 0 and clen < 16384 then
+        local body = io.read(clen) or ""
+        local ct = (os.getenv("CONTENT_TYPE") or ""):lower()
+        if ct:match("json") then
+            local j = jsonc.parse(body)
+            if type(j) == "table" then
+                for k, v in pairs(j) do params[k] = tostring(v) end
+            end
+        else
+            for k, v in pairs(parse_query(body)) do params[k] = v end
+        end
+    end
+end
+
+local action = params.action or "summary"
+if action == "summary" then
+    handle_summary(params)
+elseif action == "device" then
+    handle_device(params)
+elseif action == "live" then
+    handle_live()
+elseif action == "rename" then
+    handle_rename(params)
+elseif action == "merge" then
+    handle_merge(params)
+elseif action == "unmerge" then
+    handle_unmerge(params)
+elseif action == "rules" then
+    handle_rules()
+elseif action == "save_rule" then
+    handle_save_rule(params)
+elseif action == "toggle_rule" then
+    handle_toggle_rule(params)
+elseif action == "delete_rule" then
+    handle_delete_rule(params)
+elseif action == "kick" then
+    handle_kick(params)
+elseif action == "alerts" then
+    handle_alerts()
+elseif action == "alerts_read" then
+    handle_alerts_read()
+elseif action == "alerts_clear" then
+    handle_alerts_clear()
+elseif action == "flush" then
+    handle_flush()
+elseif action == "export_csv" then
+    handle_export_csv(params)
+else
+    send_json({ error = "unknown_action" }, "400 Bad Request")
+end

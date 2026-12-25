@@ -1,0 +1,20 @@
+# Runtime / personal router data (NEVER commit to public repo)
+aliases.json
+rules.json
+state.json
+alerts.json
+*.tsv
+*.db
+*.db.gz
+*.db-wal
+*.db-shm
+/data/
+/etc/netglass/
+
+# Secrets & OS junk
+.env
+*.key
+*.pem
+.DS_Store
+*.swp
+*.tmp

@@ -1,0 +1,19 @@
+{
+  "name": "NetGlass — مراقب الشبكة",
+  "short_name": "NetGlass",
+  "description": "مراقبة استهلاك الإنترنت لكل الأجهزة والشبكات على راوتر OpenWrt",
+  "start_url": "/netglass/",
+  "scope": "/netglass/",
+  "display": "standalone",
+  "background_color": "#06080e",
+  "theme_color": "#06080e",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/netglass/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
