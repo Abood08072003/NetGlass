@@ -9,7 +9,7 @@
   <title>NetGlass — مراقب الشبكة</title>
   <link rel="manifest" href="/netglass/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/netglass/icon.svg">
-  <link rel="stylesheet" href="/netglass/style.css?v=6">
+  <link rel="stylesheet" href="/netglass/style.css?v=7">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -214,6 +214,10 @@
           <span data-i18n="hide_router_macs">إخفاء عناوين الراوتر الداخلية</span>
           <button id="btn-hide-router" class="btn-chip">مفعّل</button>
         </div>
+        <div class="theme-setting-block">
+          <span data-i18n="theme_title">المظهر / Theme</span>
+          <div id="theme-picker" class="theme-grid"></div>
+        </div>
         <div class="setting-row">
           <span data-i18n="language">اللغة / Language</span>
           <button id="btn-lang" class="btn-chip">English</button>
@@ -234,8 +238,9 @@
 
     <!-- ==================== TAB 5: CONTROL & RULES ==================== -->
     <main id="tab-rules" class="tab-panel">
-      <div class="hint-banner" style="margin-top:0;">
-        <span data-i18n="rules_tip">لإضافة قاعدة تحكم (حجب، تحديد سرعة، حد استهلاك، أو جدولة وقت)، اضغط على أي جهاز في تبويب «الاستهلاك».</span>
+      <div class="rules-hero-bar">
+        <button type="button" id="btn-add-rule" class="btn-add-rule-main" data-i18n="add_rule_btn">＋ إضافة قاعدة تحكم</button>
+        <div class="rules-hero-sub" data-i18n="rules_tip_multi">أضف قاعدة واحدة لعدة أجهزة دفعة واحدة، أو اضغط على أي جهاز في تبويب «الاستهلاك».</div>
       </div>
       <section class="section-head">
         <span data-i18n="active_rules_title">قواعد التحكم النشطة</span>
@@ -284,6 +289,18 @@
         </div>
 
         <div id="modal-body" class="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- Add Multi-Device Control Rule Modal -->
+    <div id="add-rule-modal" class="modal-backdrop hidden">
+      <div class="modal-sheet">
+        <div class="modal-handle"></div>
+        <div class="modal-header">
+          <div class="modal-title" id="add-rule-modal-title" data-i18n="add_rule_title">＋ إضافة قاعدة تحكم</div>
+          <button id="btn-add-rule-close" class="icon-btn" aria-label="إغلاق">✕</button>
+        </div>
+        <div id="add-rule-body" class="modal-body"></div>
       </div>
     </div>
 
@@ -336,6 +353,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="/netglass/app.js?v=6"></script>
+  <script src="/netglass/app.js?v=7"></script>
 </body>
 </html>

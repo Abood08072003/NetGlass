@@ -140,6 +140,27 @@
       full_internet_block: "حجب الإنترنت بالكامل",
       on_txt: "مفعّل",
       off_txt: "معطّل",
+      theme_title: "المظهر / Theme",
+      add_rule_btn: "＋ إضافة قاعدة تحكم",
+      add_rule_title: "＋ إضافة قاعدة تحكم (متعددة الأجهزة)",
+      rules_tip_multi: "طبّق قاعدة تحكم على جهاز واحد أو عدة أجهزة دفعة واحدة، أو اضغط على أي جهاز في «الاستهلاك».",
+      select_devices: "اختر الأجهزة",
+      select_all: "تحديد الكل",
+      clear_sel: "مسح",
+      selected_count: "محدد: {n}",
+      bulk_search_ph: "ابحث باسم الجهاز أو IP أو MAC...",
+      rule_name_opt: "اسم القاعدة (اختياري)",
+      rule_name_ph: "مثال: أجهزة الأطفال، حجب ليلي...",
+      rule_type_lbl: "نوع القاعدة",
+      apply_rule_btn: "تطبيق القاعدة على {n} جهاز",
+      apply_rule_empty: "تطبيق القاعدة",
+      select_device_first: "اختر جهازًا واحدًا على الأقل أولًا",
+      t_internet: "🚫 إنترنت",
+      t_apps: "📱 تطبيقات",
+      t_speed: "⚡ سرعة",
+      t_quota: "📊 حصة",
+      t_sched: "⏰ وقت",
+      block_net_desc: "سيتم قطع الإنترنت بالكامل عن جميع الأجهزة المحددة على الشبكة المختارة.",
     },
     en: {
       p_hour: "Last Hour",
@@ -277,6 +298,27 @@
       full_internet_block: "Full Internet Block",
       on_txt: "On",
       off_txt: "Off",
+      theme_title: "Theme / المظهر",
+      add_rule_btn: "＋ Add Control Rule",
+      add_rule_title: "＋ Add Control Rule (Multi-Device)",
+      rules_tip_multi: "Apply one rule to multiple devices at once, or tap any device in Usage.",
+      select_devices: "Select Devices",
+      select_all: "Select All",
+      clear_sel: "Clear",
+      selected_count: "Selected: {n}",
+      bulk_search_ph: "Search device name, IP or MAC...",
+      rule_name_opt: "Rule Label (Optional)",
+      rule_name_ph: "e.g. Kids Devices, Night Block...",
+      rule_type_lbl: "Rule Type",
+      apply_rule_btn: "Apply Rule to {n} Device(s)",
+      apply_rule_empty: "Apply Rule",
+      select_device_first: "Select at least one device first",
+      t_internet: "🚫 Internet",
+      t_apps: "📱 Apps",
+      t_speed: "⚡ Speed",
+      t_quota: "📊 Quota",
+      t_sched: "⏰ Time",
+      block_net_desc: "All selected devices will lose internet access on the chosen network.",
     }
   };
 
@@ -295,11 +337,21 @@
     en: { phone: "Phone", laptop: "Laptop", tv: "TV", iot: "Smart/IoT", tablet: "Tablet", router: "Router", device: "Device" }
   };
 
+  const THEMES = [
+    { id: "aurora",    ar: "أورورا",     en: "Aurora",    c1: "#38bdf8", c2: "#6366f1", bg: "#070b14" },
+    { id: "obsidian",  ar: "أوبسيديان",   en: "Obsidian",  c1: "#0a84ff", c2: "#30d158", bg: "#000000" },
+    { id: "telemetry", ar: "رادار تقني", en: "Telemetry", c1: "#10b981", c2: "#f59e0b", bg: "#0a0d0f" },
+    { id: "daylight",  ar: "نهاري",      en: "Daylight",  c1: "#2563eb", c2: "#0d9488", bg: "#f4f6fa" },
+    { id: "sunset",    ar: "غروب",       en: "Sunset",    c1: "#fb923c", c2: "#f43f5e", bg: "#120d14" },
+    { id: "bento",     ar: "بنتو زمردي", en: "Bento",     c1: "#2dd4bf", c2: "#10b981", bg: "#061110" },
+  ];
+
   const REFRESH_OPTIONS = [1, 3, 5, 10, 0];
   const savedRefresh = localStorage.getItem("ng_refresh_sec");
 
   const state = {
     lang: localStorage.getItem("ng_lang") || "ar",
+    theme: localStorage.getItem("ng_theme") || "aurora",
     refreshSec: savedRefresh !== null ? Number(savedRefresh) : 3,
     hideRouter: localStorage.getItem("ng_hide_router") !== "0",
     tab: "usage",
@@ -335,6 +387,37 @@
     return (I18N[state.lang] && I18N[state.lang][key]) || key;
   }
 
+  function applyTheme(themeId) {
+    const tObj = THEMES.find((x) => x.id === themeId) || THEMES[0];
+    state.theme = tObj.id;
+    document.documentElement.setAttribute("data-theme", tObj.id);
+    localStorage.setItem("ng_theme", tObj.id);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", tObj.bg);
+    renderThemePicker();
+  }
+
+  function renderThemePicker() {
+    const el = $("theme-picker");
+    if (!el) return;
+    el.innerHTML = THEMES.map((th) => {
+      const lbl = state.lang === "ar" ? th.ar : th.en;
+      const act = state.theme === th.id ? " active" : "";
+      return `
+        <button type="button" class="theme-pill${act}" data-theme-id="${th.id}">
+          <span class="theme-swatches">
+            <span class="theme-dot" style="background:${th.bg};"></span>
+            <span class="theme-dot" style="background:${th.c1};"></span>
+            <span class="theme-dot" style="background:${th.c2};"></span>
+          </span>
+          <span>${esc(lbl)}</span>
+        </button>`;
+    }).join("");
+    el.querySelectorAll(".theme-pill").forEach((btn) => {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeId));
+    });
+  }
+
   function applyLang() {
     document.documentElement.lang = state.lang;
     document.documentElement.dir = state.lang === "ar" ? "rtl" : "ltr";
@@ -346,6 +429,7 @@
     if ($("btn-hide-router")) {
       $("btn-hide-router").textContent = state.hideRouter ? t("on_txt") : t("off_txt");
     }
+    renderThemePicker();
     updateRefreshUI();
   }
 
@@ -1711,6 +1795,375 @@
     });
   }
 
+  // ==================== MULTI-DEVICE ADD RULE MODAL ====================
+  function closeAddRuleModal() {
+    $("add-rule-modal").classList.add("hidden");
+  }
+
+  async function openAddRuleModal() {
+    $("add-rule-modal").classList.remove("hidden");
+    $("add-rule-body").innerHTML = `<div class="empty-state">...</div>`;
+    try {
+      if (!state.summary) {
+        state.summary = await apiGet({ action: "summary", period: state.period || "day", net: "all" });
+      }
+      if (!state.rulesData) {
+        state.rulesData = await apiGet({ action: "rules" });
+      }
+    } catch (e) {
+      $("add-rule-body").innerHTML = `<div class="empty-state">Error</div>`;
+      return;
+    }
+
+    const devices = (state.summary && state.summary.devices) || [];
+    const availNets = (state.rulesData && state.rulesData.avail_nets) || (state.summary && state.summary.networks) || [];
+    const appCatalog = (state.rulesData && state.rulesData.app_catalog) || [];
+
+    const selectedDevs = new Set(); // device.mac
+    const selectedApps = new Set();
+    let filterNet = "all";
+    let filterQuery = "";
+    let ruleType = "internet";
+
+    const netOptsHtml = `<option value="all">${esc(t("all_nets"))}</option>` +
+      availNets.map((n) => `<option value="${esc(n.name)}">${esc(n.label || n.name)}</option>`).join("");
+
+    const netChipsHtml = `<button type="button" class="bulk-chip active" data-net="all">${esc(t("all_nets"))}</button>` +
+      availNets.map((n) => `<button type="button" class="bulk-chip" data-net="${esc(n.name)}">${esc(n.short_label || n.label || n.name)}</button>`).join("");
+
+    const appChipsHtml = appCatalog.map((a) => {
+      const lbl = state.lang === "ar" ? a.ar : a.en;
+      return `<button type="button" class="app-chip" data-app-id="${esc(a.id)}">${esc(lbl)}</button>`;
+    }).join("");
+
+    $("add-rule-body").innerHTML = `
+      <div class="bulk-section">
+        <div class="bulk-head">
+          <span class="bulk-title">${esc(t("select_devices"))}</span>
+          <span id="bulk-sel-count" class="bulk-count-badge">${esc(t("selected_count").replace("{n}", "0"))}</span>
+        </div>
+        <input type="text" id="bulk-dev-search" class="bulk-search" placeholder="${esc(t("bulk_search_ph"))}" autocomplete="off">
+        <div class="bulk-toolbar">
+          <div class="bulk-net-chips" id="bulk-net-chips">${netChipsHtml}</div>
+          <div class="bulk-sel-actions">
+            <button type="button" id="bulk-sel-all" class="mini-btn on">${esc(t("select_all"))}</button>
+            <button type="button" id="bulk-sel-clear" class="mini-btn">${esc(t("clear_sel"))}</button>
+          </div>
+        </div>
+        <div id="bulk-dev-list" class="bulk-dev-list"></div>
+      </div>
+
+      <div class="bulk-section">
+        <div class="ctrl-grid-2">
+          <div class="ctrl-field">
+            <label for="bulk-label">${esc(t("rule_name_opt"))}</label>
+            <input type="text" id="bulk-label" class="bulk-search" placeholder="${esc(t("rule_name_ph"))}" maxlength="48">
+          </div>
+          <div class="ctrl-field">
+            <label for="bulk-net-sel">${esc(t("ctrl_net_label"))}</label>
+            <select id="bulk-net-sel" class="glass-select" style="padding:8px 10px;font-size:12.5px;">${netOptsHtml}</select>
+          </div>
+        </div>
+
+        <div class="bulk-title">${esc(t("rule_type_lbl"))}</div>
+        <div class="bulk-type-tabs" id="bulk-type-tabs">
+          <button type="button" class="bulk-type-tab active" data-type="internet">${esc(t("t_internet"))}</button>
+          <button type="button" class="bulk-type-tab" data-type="apps">${esc(t("t_apps"))}</button>
+          <button type="button" class="bulk-type-tab" data-type="speed">${esc(t("t_speed"))}</button>
+          <button type="button" class="bulk-type-tab" data-type="quota">${esc(t("t_quota"))}</button>
+          <button type="button" class="bulk-type-tab" data-type="schedule">${esc(t("t_sched"))}</button>
+        </div>
+
+        <div class="bulk-pane active" id="bpane-internet">
+          <div style="font-size:12px;color:var(--text-dim);">${esc(t("block_net_desc"))}</div>
+        </div>
+
+        <div class="bulk-pane" id="bpane-apps">
+          <div class="app-chips-grid" id="bulk-app-chips">${appChipsHtml}</div>
+          <input type="text" id="bulk-custom-domains" class="custom-dom-input" placeholder="${esc(t("custom_dom_ph"))}" style="width:100%;">
+        </div>
+
+        <div class="bulk-pane" id="bpane-speed">
+          <div class="ctrl-grid-2">
+            <div class="ctrl-field">
+              <label for="bspd-dl-val">↓ ${esc(t("dl_limit"))}</label>
+              <div class="ctrl-input-group">
+                <input type="number" id="bspd-dl-val" min="0" step="0.5" placeholder="0">
+                <select id="bspd-dl-unit"><option value="mbps">Mbps</option><option value="kbps">Kbps</option></select>
+              </div>
+            </div>
+            <div class="ctrl-field">
+              <label for="bspd-ul-val">↑ ${esc(t("ul_limit"))}</label>
+              <div class="ctrl-input-group">
+                <input type="number" id="bspd-ul-val" min="0" step="0.5" placeholder="0">
+                <select id="bspd-ul-unit"><option value="mbps">Mbps</option><option value="kbps">Kbps</option></select>
+              </div>
+            </div>
+          </div>
+          <div class="preset-row" id="bulk-speed-presets">
+            <button type="button" class="preset-btn" data-dl="512" data-ul="512">512K / 512K</button>
+            <button type="button" class="preset-btn" data-dl="1024" data-ul="512">1M / 512K</button>
+            <button type="button" class="preset-btn" data-dl="2048" data-ul="1024">2M / 1M</button>
+            <button type="button" class="preset-btn" data-dl="5120" data-ul="2048">5M / 2M</button>
+            <button type="button" class="preset-btn" data-dl="10240" data-ul="5120">10M / 5M</button>
+          </div>
+          <div style="font-size:11px;color:var(--text-muted);">${esc(t("speed_hint"))}</div>
+        </div>
+
+        <div class="bulk-pane" id="bpane-quota">
+          <div class="ctrl-grid-2">
+            <div class="ctrl-field">
+              <label for="bqta-period">${esc(t("quota_period"))}</label>
+              <select id="bqta-period" class="glass-select" style="padding:8px 10px;font-size:12.5px;">
+                <option value="day">${esc(t("q_day"))}</option>
+                <option value="week">${esc(t("q_week"))}</option>
+                <option value="month">${esc(t("q_month"))}</option>
+              </select>
+            </div>
+            <div class="ctrl-field">
+              <label for="bqta-val">${esc(t("quota_limit"))}</label>
+              <div class="ctrl-input-group">
+                <input type="number" id="bqta-val" min="1" step="0.5" value="2">
+                <select id="bqta-unit"><option value="gb">GB</option><option value="mb">MB</option></select>
+              </div>
+            </div>
+          </div>
+          <div class="ctrl-grid-2">
+            <div class="ctrl-field">
+              <label for="bqta-exceed">${esc(t("on_exceed"))}</label>
+              <select id="bqta-exceed" class="glass-select" style="padding:8px 10px;font-size:12.5px;">
+                <option value="block">${esc(t("exceed_block"))}</option>
+                <option value="throttle">${esc(t("exceed_throttle"))}</option>
+              </select>
+            </div>
+            <div class="ctrl-field hidden" id="bqta-throttle-wrap">
+              <label for="bqta-throttle-kbps">${esc(t("throttle_speed"))}</label>
+              <select id="bqta-throttle-kbps" class="glass-select" style="padding:8px 10px;font-size:12.5px;direction:ltr;">
+                <option value="256">256 Kbps</option>
+                <option value="512" selected>512 Kbps</option>
+                <option value="1024">1 Mbps</option>
+                <option value="2048">2 Mbps</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="bulk-pane" id="bpane-schedule">
+          <div class="ctrl-grid-2">
+            <div class="ctrl-field">
+              <label for="bsch-start">${esc(t("sched_start"))}</label>
+              <input type="time" id="bsch-start" class="time-input" value="23:00">
+            </div>
+            <div class="ctrl-field">
+              <label for="bsch-end">${esc(t("sched_end"))}</label>
+              <input type="time" id="bsch-end" class="time-input" value="06:00">
+            </div>
+          </div>
+          <div style="font-size:11.5px;color:var(--text-muted);">${esc(t("sched_hint"))}</div>
+        </div>
+
+        <button type="button" id="btn-bulk-submit" class="btn-add-rule-main" style="margin-top:4px;">${esc(t("apply_rule_empty"))}</button>
+      </div>
+    `;
+
+    const getFilteredDevices = () => {
+      const q = filterQuery.trim().toLowerCase();
+      return devices.filter((d) => {
+        if (filterNet !== "all") {
+          const dn = d.current_net || d.primary_net || "";
+          const hasNet = (dn === filterNet) || (d.by_net && d.by_net[filterNet] > 0);
+          if (!hasNet) return false;
+        }
+        if (q) {
+          const hay = `${d.name || ""} ${d.hostname || ""} ${d.ip || ""} ${d.mac || ""} ${(d.macs || []).join(" ")}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    };
+
+    const updateSelectionUI = () => {
+      const n = selectedDevs.size;
+      $("bulk-sel-count").textContent = t("selected_count").replace("{n}", String(n));
+      $("btn-bulk-submit").textContent = n > 0
+        ? t("apply_rule_btn").replace("{n}", String(n))
+        : t("apply_rule_empty");
+    };
+
+    const renderBulkDeviceList = () => {
+      const listEl = $("bulk-dev-list");
+      const filtered = getFilteredDevices();
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div class="empty-state" style="padding:14px;">${esc(t("no_devices"))}</div>`;
+        return;
+      }
+      listEl.innerHTML = filtered.map((d) => {
+        const isSel = selectedDevs.has(d.mac);
+        const netTag = d.current_ssid || d.current_net || d.primary_net || "";
+        const sub = [d.ip || "", netTag, (d.mac || "").toUpperCase()].filter(Boolean).join(" • ");
+        return `
+          <div class="bulk-dev-row${isSel ? " selected" : ""}" data-mac="${esc(d.mac)}">
+            <div class="bulk-dev-check">${isSel ? "✓" : ""}</div>
+            <div class="bulk-dev-dot${d.online ? " online" : ""}"></div>
+            <div class="bulk-dev-info">
+              <div class="bulk-dev-name">${esc(d.name || d.mac)}</div>
+              <div class="bulk-dev-sub">${esc(sub)}</div>
+            </div>
+          </div>`;
+      }).join("");
+      listEl.querySelectorAll(".bulk-dev-row").forEach((row) => {
+        row.addEventListener("click", () => {
+          const m = row.dataset.mac;
+          if (selectedDevs.has(m)) selectedDevs.delete(m);
+          else selectedDevs.add(m);
+          row.classList.toggle("selected", selectedDevs.has(m));
+          row.querySelector(".bulk-dev-check").textContent = selectedDevs.has(m) ? "✓" : "";
+          updateSelectionUI();
+        });
+      });
+    };
+
+    renderBulkDeviceList();
+    updateSelectionUI();
+
+    $("bulk-dev-search").addEventListener("input", (e) => {
+      filterQuery = e.target.value;
+      renderBulkDeviceList();
+    });
+
+    $("bulk-net-chips").querySelectorAll(".bulk-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        filterNet = chip.dataset.net;
+        $("bulk-net-chips").querySelectorAll(".bulk-chip").forEach((c) => c.classList.toggle("active", c === chip));
+        renderBulkDeviceList();
+      });
+    });
+
+    $("bulk-sel-all").addEventListener("click", () => {
+      getFilteredDevices().forEach((d) => selectedDevs.add(d.mac));
+      renderBulkDeviceList();
+      updateSelectionUI();
+    });
+
+    $("bulk-sel-clear").addEventListener("click", () => {
+      selectedDevs.clear();
+      renderBulkDeviceList();
+      updateSelectionUI();
+    });
+
+    $("bulk-type-tabs").querySelectorAll(".bulk-type-tab").forEach((tab) => {
+      tab.addEventListener("click", () => {
+        ruleType = tab.dataset.type;
+        $("bulk-type-tabs").querySelectorAll(".bulk-type-tab").forEach((x) => x.classList.toggle("active", x === tab));
+        ["internet", "apps", "speed", "quota", "schedule"].forEach((p) => {
+          $("bpane-" + p).classList.toggle("active", p === ruleType);
+        });
+      });
+    });
+
+    $("bulk-app-chips").querySelectorAll(".app-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const aid = chip.dataset.appId;
+        if (selectedApps.has(aid)) selectedApps.delete(aid);
+        else selectedApps.add(aid);
+        chip.classList.toggle("selected", selectedApps.has(aid));
+      });
+    });
+
+    $("bulk-speed-presets").querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const dl = Number(btn.dataset.dl) || 0;
+        const ul = Number(btn.dataset.ul) || 0;
+        if (dl >= 1024) { $("bspd-dl-val").value = dl / 1024; $("bspd-dl-unit").value = "mbps"; }
+        else { $("bspd-dl-val").value = dl; $("bspd-dl-unit").value = "kbps"; }
+        if (ul >= 1024) { $("bspd-ul-val").value = ul / 1024; $("bspd-ul-unit").value = "mbps"; }
+        else { $("bspd-ul-val").value = ul; $("bspd-ul-unit").value = "kbps"; }
+      });
+    });
+
+    $("bqta-exceed").addEventListener("change", (e) => {
+      $("bqta-throttle-wrap").classList.toggle("hidden", e.target.value !== "throttle");
+    });
+
+    $("btn-bulk-submit").addEventListener("click", async () => {
+      if (selectedDevs.size === 0) {
+        showToast(t("select_device_first"));
+        return;
+      }
+      const chosenDevs = devices.filter((d) => selectedDevs.has(d.mac));
+      const macSet = new Set();
+      chosenDevs.forEach((d) => {
+        (d.macs && d.macs.length ? d.macs : [d.mac]).forEach((m) => macSet.add(m));
+      });
+      const rawLabel = $("bulk-label").value.trim();
+      let label = rawLabel;
+      if (!label) {
+        if (chosenDevs.length === 1) {
+          label = chosenDevs[0].name || chosenDevs[0].mac;
+        } else {
+          const previewNames = chosenDevs.slice(0, 2).map((d) => d.name || d.mac).join("، ");
+          label = state.lang === "ar"
+            ? `${chosenDevs.length} أجهزة (${previewNames}${chosenDevs.length > 2 ? "..." : ""})`
+            : `${chosenDevs.length} devices (${previewNames}${chosenDevs.length > 2 ? "..." : ""})`;
+        }
+      }
+
+      const params = {
+        action: "save_rule",
+        new_rule: "1",
+        macs: Array.from(macSet).join(","),
+        label,
+        network: $("bulk-net-sel").value || "all",
+        type: ruleType,
+        enabled: "1",
+      };
+
+      if (ruleType === "apps") {
+        const appsStr = Array.from(selectedApps).join(",");
+        const domStr = $("bulk-custom-domains").value.trim();
+        if (!appsStr && !domStr) { showToast(t("select_apps_first")); return; }
+        params.apps = appsStr;
+        params.domains = domStr;
+      } else if (ruleType === "speed") {
+        const dlRaw = parseFloat($("bspd-dl-val").value) || 0;
+        const ulRaw = parseFloat($("bspd-ul-val").value) || 0;
+        const dlKbps = Math.round($("bspd-dl-unit").value === "mbps" ? dlRaw * 1024 : dlRaw);
+        const ulKbps = Math.round($("bspd-ul-unit").value === "mbps" ? ulRaw * 1024 : ulRaw);
+        if (dlKbps <= 0 && ulKbps <= 0) { showToast(t("invalid_speed")); return; }
+        params.dl_kbps = String(dlKbps);
+        params.ul_kbps = String(ulKbps);
+      } else if (ruleType === "quota") {
+        const qVal = parseFloat($("bqta-val").value) || 0;
+        const limitMb = Math.round($("bqta-unit").value === "gb" ? qVal * 1024 : qVal);
+        if (limitMb < 1) { showToast(t("invalid_quota")); return; }
+        params.quota_period = $("bqta-period").value || "day";
+        params.limit_mb = String(limitMb);
+        params.on_exceed = $("bqta-exceed").value || "block";
+        params.throttle_kbps = $("bqta-throttle-kbps").value || "512";
+      } else if (ruleType === "schedule") {
+        const st = ($("bsch-start").value || "").trim();
+        const en = ($("bsch-end").value || "").trim();
+        if (!st || !en || st === en) { showToast(t("invalid_sched")); return; }
+        params.start_time = st;
+        params.end_time = en;
+      }
+
+      try {
+        $("btn-bulk-submit").disabled = true;
+        await apiGet(params);
+        showToast(t("rule_saved"));
+        closeAddRuleModal();
+        loadRules();
+        loadSummary();
+      } catch (e) {
+        console.error(e);
+      } finally {
+        const b = $("btn-bulk-submit");
+        if (b) b.disabled = false;
+      }
+    });
+  }
+
   // ==================== ALERTS CENTER MODAL ====================
   function fmtAlertTime(ts) {
     if (!ts) return "";
@@ -1798,6 +2251,11 @@
     });
 
     $("btn-live-pill").addEventListener("click", () => switchTab("live"));
+    $("btn-add-rule").addEventListener("click", openAddRuleModal);
+    $("btn-add-rule-close").addEventListener("click", closeAddRuleModal);
+    $("add-rule-modal").addEventListener("click", (e) => {
+      if (e.target === $("add-rule-modal")) closeAddRuleModal();
+    });
     $("btn-alerts").addEventListener("click", openAlertsModal);
     $("btn-alerts-close").addEventListener("click", closeAlertsModal);
     $("alerts-modal").addEventListener("click", (e) => {
@@ -2174,6 +2632,7 @@
   }
 
   // ==================== INIT ====================
+  applyTheme(state.theme);
   applyLang();
   bindEvents();
   Promise.all([loadSummary(), loadLive()]).finally(() => {

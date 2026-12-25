@@ -1329,12 +1329,20 @@ local function handle_save_rule(params)
 
     local rules_doc = FW.load_rules()
     local rule_id = (params.id or ""):gsub("[^a-zA-Z0-9_%-]", "")
+    local force_new = (params.new_rule == "1" or params.new_rule == "true")
+    local mac_sig = table.concat(macs, ",")
     local updated = nil
 
-    -- Update existing rule if same id OR same (primary mac + network + type + quota_period)
+    -- Update existing rule if same id OR (when not force_new) same (exact mac set + network + type + quota_period)
     for _, r in ipairs(rules_doc.blocks) do
         local same_id = (rule_id ~= "" and r.id == rule_id)
-        local same_slot = (r.type == rule_type and (r.network or "all") == network and r.macs and r.macs[1] == macs[1])
+        local r_macs = {}
+        if type(r.macs) == "table" then
+            for _, rm in ipairs(r.macs) do table.insert(r_macs, tostring(rm):lower()) end
+            table.sort(r_macs)
+        end
+        local r_sig = table.concat(r_macs, ",")
+        local same_slot = (not force_new) and (r.type == rule_type and (r.network or "all") == network and r_sig == mac_sig)
         if same_slot and rule_type == "quota" and (r.quota_period or "day") ~= quota_period then
             same_slot = false
         end
