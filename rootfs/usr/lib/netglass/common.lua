@@ -273,14 +273,19 @@ function M.get_online_wifi(topo)
                 local m = mac:lower()
                 local rate = info.rate or {}
                 local b = info.bytes or {}
+                local rx_raw = tonumber(rate.rx) or 0
+                local tx_raw = tonumber(rate.tx) or 0
+                -- OpenWrt 25.12+ hostapd reports rate in bps; 21.02 reported kbps
+                local rx_div = (rx_raw >= 1000000) and 1000000 or 1000
+                local tx_div = (tx_raw >= 1000000) and 1000000 or 1000
                 clients[m] = {
                     ifname = ifname,
                     ssid = winfo.ssid,
                     band = band,
                     network = winfo.network,
                     signal = tonumber(info.signal) or 0,
-                    rx_mbps = math.floor(((tonumber(rate.rx) or 0) / 1000) * 10 + 0.5) / 10,
-                    tx_mbps = math.floor(((tonumber(rate.tx) or 0) / 1000) * 10 + 0.5) / 10,
+                    rx_mbps = math.floor((rx_raw / rx_div) * 10 + 0.5) / 10,
+                    tx_mbps = math.floor((tx_raw / tx_div) * 10 + 0.5) / 10,
                     -- AP tx = client download, AP rx = client upload
                     client_rx_bytes = tonumber(b.tx) or 0,
                     client_tx_bytes = tonumber(b.rx) or 0,

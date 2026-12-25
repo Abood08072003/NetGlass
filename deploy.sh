@@ -18,13 +18,27 @@ if [ ! -d "$SCRIPT_DIR/rootfs" ]; then
 fi
 
 echo "==> Deploying NetGlass to ${ROUTER_USER}@${ROUTER_HOST} ..."
-tar -cf - -C "$SCRIPT_DIR/rootfs" . \
-  | ssh "${SSH_OPTS[@]}" "${ROUTER_USER}@${ROUTER_HOST}" '
+# Only pack regular files (never directory entries like ./ or ./etc) with root:root ownership
+# so deploying from Android FUSE shared storage never alters system directory permissions on /.
+(
+  cd "$SCRIPT_DIR/rootfs"
+  find . -type f | sort | tar --owner=0 --group=0 --mode=u=rwX,go=rX -cf - -T -
+) | ssh "${SSH_OPTS[@]}" "${ROUTER_USER}@${ROUTER_HOST}" '
     set -e
-    tar -xf - -C /
-    chmod 755 /www/cgi-bin/netglass /usr/lib/netglass/collector.lua /usr/lib/netglass/firewall.lua /etc/init.d/netglass
+    mkdir -p /www/netglass /www/cgi-bin /usr/lib/netglass /etc/init.d
+    tar -xof - -C /
+    chown -R root:root /usr/lib/netglass /www/netglass /www/cgi-bin/netglass /etc/init.d/netglass
+    chmod 755 /www/cgi-bin/netglass /usr/lib/netglass/collector.lua /usr/lib/netglass/firewall.lua /usr/lib/netglass/fw4-hook.sh /etc/init.d/netglass /usr/lib/netglass /www/netglass
     chmod 644 /usr/lib/netglass/common.lua /www/netglass/*
-    if [ -f /etc/firewall.user ] && ! grep -q "netglass/firewall.lua" /etc/firewall.user; then
+    if command -v fw4 >/dev/null 2>&1; then
+      if [ "$(uci -q get firewall.netglass)" != "include" ]; then
+        uci set firewall.netglass=include
+        uci set firewall.netglass.type='script'
+        uci set firewall.netglass.path='/usr/lib/netglass/fw4-hook.sh'
+        uci set firewall.netglass.fw4_compatible='1'
+        uci commit firewall
+      fi
+    elif [ -f /etc/firewall.user ] && ! grep -q "netglass/firewall.lua" /etc/firewall.user; then
       echo "/usr/bin/lua /usr/lib/netglass/firewall.lua apply >/dev/null 2>&1" >> /etc/firewall.user
     fi
     /etc/init.d/netglass enable

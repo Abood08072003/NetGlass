@@ -1,8 +1,8 @@
 #!/usr/bin/lua
--- NetGlass Unified Control Engine for OpenWrt:
--- 1) Per-Device & Per-Network Internet Block (iptables + ip6tables)
--- 2) Per-Device & Per-Network App & Website Blocker (DNS wire + QUIC fallback + TLS SNI/HTTP Host)
--- 3) Per-Device & Per-Network Speed Limiter (tc HTB + fq_codel + iptables mangle CONNMARK)
+-- NetGlass Unified Control Engine for OpenWrt (fw4/nftables + legacy fw3/iptables):
+-- 1) Per-Device & Per-Network Internet Block (native nftables inet table, or iptables/ip6tables)
+-- 2) Per-Device & Per-Network App & Website Blocker (QUIC + DNS wire + TLS SNI/HTTP Host)
+-- 3) Per-Device & Per-Network Speed Limiter (tc HTB + fq_codel + nftables/iptables CONNMARK)
 -- 4) Per-Device & Per-Network Data Quota (Daily/Weekly/Monthly -> auto Block or Throttle)
 -- 5) Per-Device & Per-Network Time Schedule (Bedtime / Scheduled Block)
 
@@ -235,38 +235,64 @@ local function collect_rule_domains(rule)
     return out
 end
 
--- Check if iptables xt_string is available
+-- Check if iptables xt_string is available (works on both legacy iptables and iptables-nft + iptables-mod-filter)
 function M.has_string_match()
     return os.execute("iptables -m string --help >/dev/null 2>&1") == 0
 end
 
--- Build and execute iptables + ip6tables + tc HTB shaping script atomically
+-- Check if native nftables (OpenWrt 22.03+ / fw4) is available
+function M.has_nft()
+    return os.execute("command -v nft >/dev/null 2>&1") == 0
+end
+
+-- Build and execute firewall (native nftables on fw4, or iptables/ip6tables on fw3) + tc HTB shaping atomically
 function M.apply(dyn_state)
     local rules_doc = M.load_rules()
     local topo = C.discover_topology()
+    local use_nft = M.has_nft()
     local has_string = M.has_string_match()
     local dyn = dyn_state or M.evaluate_dynamic_rules(false)
 
     local cmds = {}
     local function add_cmd(s) table.insert(cmds, s) end
 
-    -- 1. Reset filter & mangle isolated chains for IPv4 & IPv6
-    for _, ipt in ipairs({ "iptables", "ip6tables" }) do
-        add_cmd(ipt .. " -N NETGLASS_FWD 2>/dev/null || true")
-        add_cmd(ipt .. " -F NETGLASS_FWD")
-        add_cmd(ipt .. " -C FORWARD -j NETGLASS_FWD 2>/dev/null || " .. ipt .. " -I FORWARD 1 -j NETGLASS_FWD")
+    -- Native nftables rule buckets (used when use_nft == true)
+    local nft_fwd = {}
+    local nft_qos_pre = {}
+    local nft_qos_post = {}
 
-        add_cmd(ipt .. " -N NETGLASS_IN 2>/dev/null || true")
-        add_cmd(ipt .. " -F NETGLASS_IN")
-        add_cmd(ipt .. " -C INPUT -j NETGLASS_IN 2>/dev/null || " .. ipt .. " -I INPUT 1 -j NETGLASS_IN")
+    -- 1. Reset filter & mangle isolated chains
+    if use_nft then
+        if has_string then
+            -- Keep only filter chains for xt_string app/domain matching (iptables-nft)
+            for _, ipt in ipairs({ "iptables", "ip6tables" }) do
+                add_cmd(ipt .. " -N NETGLASS_FWD 2>/dev/null || true")
+                add_cmd(ipt .. " -F NETGLASS_FWD")
+                add_cmd(ipt .. " -C FORWARD -j NETGLASS_FWD 2>/dev/null || " .. ipt .. " -I FORWARD 1 -j NETGLASS_FWD")
 
-        add_cmd(ipt .. " -t mangle -N NETGLASS_QOS_PRE 2>/dev/null || true")
-        add_cmd(ipt .. " -t mangle -F NETGLASS_QOS_PRE")
-        add_cmd(ipt .. " -t mangle -C PREROUTING -j NETGLASS_QOS_PRE 2>/dev/null || " .. ipt .. " -t mangle -I PREROUTING 1 -j NETGLASS_QOS_PRE")
+                add_cmd(ipt .. " -N NETGLASS_IN 2>/dev/null || true")
+                add_cmd(ipt .. " -F NETGLASS_IN")
+                add_cmd(ipt .. " -C INPUT -j NETGLASS_IN 2>/dev/null || " .. ipt .. " -I INPUT 1 -j NETGLASS_IN")
+            end
+        end
+    else
+        for _, ipt in ipairs({ "iptables", "ip6tables" }) do
+            add_cmd(ipt .. " -N NETGLASS_FWD 2>/dev/null || true")
+            add_cmd(ipt .. " -F NETGLASS_FWD")
+            add_cmd(ipt .. " -C FORWARD -j NETGLASS_FWD 2>/dev/null || " .. ipt .. " -I FORWARD 1 -j NETGLASS_FWD")
 
-        add_cmd(ipt .. " -t mangle -N NETGLASS_QOS_POST 2>/dev/null || true")
-        add_cmd(ipt .. " -t mangle -F NETGLASS_QOS_POST")
-        add_cmd(ipt .. " -t mangle -C POSTROUTING -j NETGLASS_QOS_POST 2>/dev/null || " .. ipt .. " -t mangle -I POSTROUTING 1 -j NETGLASS_QOS_POST")
+            add_cmd(ipt .. " -N NETGLASS_IN 2>/dev/null || true")
+            add_cmd(ipt .. " -F NETGLASS_IN")
+            add_cmd(ipt .. " -C INPUT -j NETGLASS_IN 2>/dev/null || " .. ipt .. " -I INPUT 1 -j NETGLASS_IN")
+
+            add_cmd(ipt .. " -t mangle -N NETGLASS_QOS_PRE 2>/dev/null || true")
+            add_cmd(ipt .. " -t mangle -F NETGLASS_QOS_PRE")
+            add_cmd(ipt .. " -t mangle -C PREROUTING -j NETGLASS_QOS_PRE 2>/dev/null || " .. ipt .. " -t mangle -I PREROUTING 1 -j NETGLASS_QOS_PRE")
+
+            add_cmd(ipt .. " -t mangle -N NETGLASS_QOS_POST 2>/dev/null || true")
+            add_cmd(ipt .. " -t mangle -F NETGLASS_QOS_POST")
+            add_cmd(ipt .. " -t mangle -C POSTROUTING -j NETGLASS_QOS_POST 2>/dev/null || " .. ipt .. " -t mangle -I POSTROUTING 1 -j NETGLASS_QOS_POST")
+        end
     end
 
     -- Collect all LAN bridge devices & active WAN devices for tc HTB management
@@ -295,36 +321,44 @@ function M.apply(dyn_state)
     end
 
     local applied_rules = 0
-    local speed_entries = {} -- { mark, hex, macs, in_if_flag, target_lan_devs, dl_kbps, ul_kbps }
+    local speed_entries = {} -- { mark, hex, macs, in_if_flag, in_dev, target_lan_devs, dl_kbps, ul_kbps }
 
     local function resolve_net(net)
         if not net or net == "" or net == "all" then
-            return "", all_lan_devs
+            return "", nil, all_lan_devs
         end
         local ninfo = topo.lan_nets[net]
         if ninfo and ninfo.device and ninfo.device:match("^[a-zA-Z0-9_%-%.]+$") then
-            return " -i " .. ninfo.device, { ninfo.device }
+            return " -i " .. ninfo.device, ninfo.device, { ninfo.device }
         end
-        return nil, {}
+        return nil, nil, {}
     end
 
     local function get_valid_macs(macs)
         local out = {}
         for _, mac in ipairs(macs or {}) do
-            if C.is_valid_mac(mac) then table.insert(out, mac:upper()) end
+            if C.is_valid_mac(mac) then table.insert(out, mac:lower()) end
         end
         return out
     end
 
-    local function emit_full_block(valid_macs, in_if_flag)
-        for _, mac in ipairs(valid_macs) do
-            add_cmd("iptables -A NETGLASS_FWD" .. in_if_flag .. " -m mac --mac-source " .. mac .. " -j REJECT --reject-with icmp-net-prohibited")
-            add_cmd("ip6tables -A NETGLASS_FWD" .. in_if_flag .. " -m mac --mac-source " .. mac .. " -j REJECT")
+    local function emit_full_block(valid_macs, in_if_flag, in_dev)
+        if use_nft then
+            local if_expr = in_dev and ('iifname "' .. in_dev .. '" ') or ""
+            for _, mac in ipairs(valid_macs) do
+                table.insert(nft_fwd, "        " .. if_expr .. "ether saddr " .. mac .. " reject with icmpx type admin-prohibited")
+            end
+        else
+            for _, mac in ipairs(valid_macs) do
+                local umac = mac:upper()
+                add_cmd("iptables -A NETGLASS_FWD" .. in_if_flag .. " -m mac --mac-source " .. umac .. " -j REJECT --reject-with icmp-net-prohibited")
+                add_cmd("ip6tables -A NETGLASS_FWD" .. in_if_flag .. " -m mac --mac-source " .. umac .. " -j REJECT")
+            end
         end
     end
 
     local mark_seq = 0
-    local function queue_speed_limit(valid_macs, in_if_flag, target_lan_devs, dl_kbps, ul_kbps)
+    local function queue_speed_limit(valid_macs, in_if_flag, in_dev, target_lan_devs, dl_kbps, ul_kbps)
         dl_kbps = math.floor(tonumber(dl_kbps) or 0)
         ul_kbps = math.floor(tonumber(ul_kbps) or 0)
         if dl_kbps <= 0 and ul_kbps <= 0 then return false end
@@ -337,6 +371,7 @@ function M.apply(dyn_state)
             hex = string.format("%x", mark),
             macs = valid_macs,
             in_if_flag = in_if_flag,
+            in_dev = in_dev,
             target_lan_devs = target_lan_devs,
             dl_kbps = dl_kbps,
             ul_kbps = ul_kbps,
@@ -346,20 +381,26 @@ function M.apply(dyn_state)
 
     for _, rule in ipairs(rules_doc.blocks or {}) do
         if rule.enabled ~= false then
-            local in_if_flag, target_lan_devs = resolve_net(rule.network)
+            local in_if_flag, in_dev, target_lan_devs = resolve_net(rule.network)
             local valid_macs = get_valid_macs(rule.macs)
             if in_if_flag ~= nil and #valid_macs > 0 then
                 if rule.type == "internet" then
-                    emit_full_block(valid_macs, in_if_flag)
+                    emit_full_block(valid_macs, in_if_flag, in_dev)
                     applied_rules = applied_rules + 1
 
                 elseif rule.type == "apps" and has_string then
                     local domains = collect_rule_domains(rule)
                     if #domains > 0 then
+                        local if_expr = in_dev and ('iifname "' .. in_dev .. '" ') or ""
                         for _, mac in ipairs(valid_macs) do
-                            local base = in_if_flag .. " -m mac --mac-source " .. mac
-                            add_cmd("iptables -A NETGLASS_FWD" .. base .. " -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable")
-                            add_cmd("ip6tables -A NETGLASS_FWD" .. base .. " -p udp --dport 443 -j REJECT")
+                            local umac = mac:upper()
+                            local base = in_if_flag .. " -m mac --mac-source " .. umac
+                            if use_nft then
+                                table.insert(nft_fwd, "        " .. if_expr .. "ether saddr " .. mac .. " udp dport 443 reject with icmpx type port-unreachable")
+                            else
+                                add_cmd("iptables -A NETGLASS_FWD" .. base .. " -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable")
+                                add_cmd("ip6tables -A NETGLASS_FWD" .. base .. " -p udp --dport 443 -j REJECT")
+                            end
                             for _, dom in ipairs(domains) do
                                 local dns_hex = M.domain_to_dns_hex(dom)
                                 if dns_hex then
@@ -378,7 +419,7 @@ function M.apply(dyn_state)
                     end
 
                 elseif rule.type == "speed" then
-                    if queue_speed_limit(valid_macs, in_if_flag, target_lan_devs, rule.dl_kbps, rule.ul_kbps) then
+                    if queue_speed_limit(valid_macs, in_if_flag, in_dev, target_lan_devs, rule.dl_kbps, rule.ul_kbps) then
                         applied_rules = applied_rules + 1
                     end
 
@@ -387,11 +428,11 @@ function M.apply(dyn_state)
                     if st and st.enforced then
                         if rule.on_exceed == "throttle" then
                             local tk = tonumber(rule.throttle_kbps) or 512
-                            if queue_speed_limit(valid_macs, in_if_flag, target_lan_devs, tk, tk) then
+                            if queue_speed_limit(valid_macs, in_if_flag, in_dev, target_lan_devs, tk, tk) then
                                 applied_rules = applied_rules + 1
                             end
                         else
-                            emit_full_block(valid_macs, in_if_flag)
+                            emit_full_block(valid_macs, in_if_flag, in_dev)
                             applied_rules = applied_rules + 1
                         end
                     end
@@ -399,7 +440,7 @@ function M.apply(dyn_state)
                 elseif rule.type == "schedule" then
                     local st = dyn[rule.id]
                     if st and st.enforced then
-                        emit_full_block(valid_macs, in_if_flag)
+                        emit_full_block(valid_macs, in_if_flag, in_dev)
                         applied_rules = applied_rules + 1
                     end
                 end
@@ -413,9 +454,17 @@ function M.apply(dyn_state)
         local need_wan_htb = false
 
         for _, se in ipairs(speed_entries) do
-            for _, mac in ipairs(se.macs) do
-                for _, ipt in ipairs({ "iptables", "ip6tables" }) do
-                    add_cmd(ipt .. " -t mangle -A NETGLASS_QOS_PRE" .. se.in_if_flag .. " -m mac --mac-source " .. mac .. " -j CONNMARK --set-mark " .. tostring(se.mark))
+            if use_nft then
+                local if_expr = se.in_dev and ('iifname "' .. se.in_dev .. '" ') or ""
+                for _, mac in ipairs(se.macs) do
+                    table.insert(nft_qos_pre, "        " .. if_expr .. "ether saddr " .. mac .. " ct mark set " .. tostring(se.mark))
+                end
+            else
+                for _, mac in ipairs(se.macs) do
+                    local umac = mac:upper()
+                    for _, ipt in ipairs({ "iptables", "ip6tables" }) do
+                        add_cmd(ipt .. " -t mangle -A NETGLASS_QOS_PRE" .. se.in_if_flag .. " -m mac --mac-source " .. umac .. " -j CONNMARK --set-mark " .. tostring(se.mark))
+                    end
                 end
             end
             if se.dl_kbps > 0 then
@@ -426,9 +475,14 @@ function M.apply(dyn_state)
             end
         end
 
-        for _, ipt in ipairs({ "iptables", "ip6tables" }) do
-            add_cmd(ipt .. " -t mangle -A NETGLASS_QOS_PRE -j CONNMARK --restore-mark")
-            add_cmd(ipt .. " -t mangle -A NETGLASS_QOS_POST -j CONNMARK --restore-mark")
+        if use_nft then
+            table.insert(nft_qos_pre, "        ct mark != 0 meta mark set ct mark")
+            table.insert(nft_qos_post, "        ct mark != 0 meta mark set ct mark")
+        else
+            for _, ipt in ipairs({ "iptables", "ip6tables" }) do
+                add_cmd(ipt .. " -t mangle -A NETGLASS_QOS_PRE -j CONNMARK --restore-mark")
+                add_cmd(ipt .. " -t mangle -A NETGLASS_QOS_POST -j CONNMARK --restore-mark")
+            end
         end
 
         -- Setup root HTB + unthrottled default class 1:999 on required LAN bridges (Download)
@@ -469,6 +523,40 @@ function M.apply(dyn_state)
     end
 
     fs.mkdirr(C.TMP_DIR)
+
+    -- 3. Load native nftables table atomically when nft is available
+    if use_nft then
+        local nft_path = C.TMP_DIR .. "/netglass.nft"
+        local nft_lines = {
+            "table inet netglass",
+            "delete table inet netglass",
+        }
+        if #nft_fwd > 0 or #nft_qos_pre > 0 or #nft_qos_post > 0 then
+            table.insert(nft_lines, "table inet netglass {")
+            if #nft_fwd > 0 then
+                table.insert(nft_lines, "    chain forward {")
+                table.insert(nft_lines, "        type filter hook forward priority filter - 5; policy accept;")
+                for _, l in ipairs(nft_fwd) do table.insert(nft_lines, l) end
+                table.insert(nft_lines, "    }")
+            end
+            if #nft_qos_pre > 0 then
+                table.insert(nft_lines, "    chain qos_pre {")
+                table.insert(nft_lines, "        type filter hook prerouting priority mangle; policy accept;")
+                for _, l in ipairs(nft_qos_pre) do table.insert(nft_lines, l) end
+                table.insert(nft_lines, "    }")
+            end
+            if #nft_qos_post > 0 then
+                table.insert(nft_lines, "    chain qos_post {")
+                table.insert(nft_lines, "        type filter hook postrouting priority mangle; policy accept;")
+                for _, l in ipairs(nft_qos_post) do table.insert(nft_lines, l) end
+                table.insert(nft_lines, "    }")
+            end
+            table.insert(nft_lines, "}")
+        end
+        C.write_file_atomic(nft_path, table.concat(nft_lines, "\n") .. "\n")
+        table.insert(cmds, 1, "nft -f " .. nft_path)
+    end
+
     local script_path = C.TMP_DIR .. "/apply_fw.sh"
     C.write_file_atomic(script_path, "#!/bin/sh\n" .. table.concat(cmds, "\n") .. "\n")
     local rc = os.execute("sh " .. script_path .. " >/dev/null 2>&1")
@@ -514,7 +602,7 @@ end
 if arg and arg[1] == "apply" then
     local dyn = M.evaluate_dynamic_rules(false)
     local ok, cnt, hs = M.apply(dyn)
-    print(string.format("NetGlass firewall applied: ok=%s rules=%d xt_string=%s", tostring(ok), cnt, tostring(hs)))
+    print(string.format("NetGlass firewall applied: ok=%s backend=%s rules=%d xt_string=%s", tostring(ok), M.has_nft() and "nftables" or "iptables", cnt, tostring(hs)))
     os.exit(ok and 0 or 1)
 end
 

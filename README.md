@@ -31,7 +31,12 @@ NetGlass/
 ```
 
 ## Requirements (OpenWrt)
-- OpenWrt 21.02+ with `uhttpd`, `lua`, `luci-lib-nixio`, `luci-lib-jsonc`, and `nlbwmon`.
+- **OpenWrt 25.12+** (`fw4` / `nftables` + `apk`) — also backwards-compatible with OpenWrt 21.02+ (`fw3` / `iptables`).
+- Required packages on OpenWrt 25.12+:
+  ```sh
+  apk update
+  apk add lua luci-lib-nixio luci-lib-jsonc libubus-lua nlbwmon tc-tiny kmod-sched-core iptables-nft ip6tables-nft kmod-ipt-filter iptables-mod-filter
+  ```
 - SSH access to the router (`root@192.168.1.1`).
 
 ## Quick Install / Deploy

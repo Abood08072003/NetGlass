@@ -2,7 +2,7 @@
 
 ## Project Overview
 - **Repository:** `https://github.com/Abood08072003/NetGlass` (**PUBLIC** repository)
-- **Target Device:** OpenWrt 21.02 router at `root@192.168.1.1` (Xiaomi MiWiFi Mini, MIPS, limited RAM/flash)
+- **Target Device:** OpenWrt 25.12.7 router at `root@192.168.1.1` (Xiaomi MiWiFi Mini, MIPS `ramips/mt7620`, `fw4` / `nftables`, `apk`, limited RAM/flash)
 - **Local Workspace:** `/storage/emulated/0/Documents/NetGlass`
 - **Source Layout:** All router files live under `rootfs/` mirroring OpenWrt paths:
   - `rootfs/www/netglass/` → `/www/netglass/` (Frontend PWA: HTML/CSS/JS)
