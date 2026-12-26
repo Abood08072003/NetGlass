@@ -4,25 +4,32 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.ShowChart
@@ -36,6 +43,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -51,7 +59,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -65,10 +77,13 @@ import com.netglass.android.ui.screens.NetworksScreen
 import com.netglass.android.ui.screens.RulesScreen
 import com.netglass.android.ui.screens.SettingsScreen
 import com.netglass.android.ui.screens.UsageScreen
+import com.netglass.android.ui.theme.AppIconManager
 import com.netglass.android.ui.theme.LocalNetGlassPalette
 import com.netglass.android.ui.theme.NetGlassTheme
 
 class MainActivity : ComponentActivity() {
+    private var lastEffectiveLight: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -77,12 +92,23 @@ class MainActivity : ComponentActivity() {
             val ui by vm.ui.collectAsState()
             val layoutDir = if (ui.lang == "ar") LayoutDirection.Rtl else LayoutDirection.Ltr
 
-            NetGlassTheme(themeId = ui.themeId) {
+            NetGlassTheme(
+                themeId = ui.themeId,
+                onEffectiveLightChanged = { isLight ->
+                    lastEffectiveLight = isLight
+                    vm.setEffectiveLight(isLight)
+                },
+            ) {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
                     NetGlassApp(vm = vm)
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        AppIconManager.syncLauncherIcon(this, lastEffectiveLight)
     }
 }
 
@@ -109,44 +135,150 @@ private fun NetGlassApp(vm: MainViewModel) {
         containerColor = pal.bg,
         snackbarHost = { SnackbarHost(snackbarHost) },
         topBar = {
-            Surface(
-                color = pal.elev.copy(alpha = 0.96f),
-                border = BorderStroke(0.5.dp, pal.cardBorder),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Surface(
+                    color = pal.elev.copy(alpha = 0.96f),
+                    border = BorderStroke(0.5.dp, pal.cardBorder),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    IconButton(onClick = { vm.refreshAll() }) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = pal.accent)
-                    }
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("NetGlass", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(if (ui.error == null) pal.green else pal.danger))
-                            Text("↓ ${NetGlassApi.fmtSpeed(dlBps)}", color = pal.dlColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Text("•", color = pal.textDim, fontSize = 10.sp)
-                            Text("↑ ${NetGlassApi.fmtSpeed(ulBps)}", color = pal.ulColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        // Start side (RTL right): Search icon + Refresh-Rate pill
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Surface(
+                                color = pal.card,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, pal.cardBorder),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                IconButton(onClick = { vm.toggleSearchBar() }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Rounded.Search, contentDescription = null, tint = if (ui.showSearchBar) pal.accent else pal.text, modifier = Modifier.size(19.dp))
+                                }
+                            }
+                            Surface(
+                                color = pal.dlColor.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(99.dp),
+                                border = BorderStroke(1.dp, pal.dlColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.clickable { vm.cycleRefreshRate() },
+                            ) {
+                                Text(
+                                    text = if (ui.refreshSec > 0) NetGlassApi.ltr("↻ ${ui.refreshSec}s") else if (ar) "إيقاف" else "Off",
+                                    color = pal.accent,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                )
+                            }
                         }
-                    }
 
-                    IconButton(onClick = { vm.openAlerts() }) {
-                        BadgedBox(
-                            badge = {
-                                if (ui.unreadAlerts > 0) {
-                                    Badge(containerColor = pal.danger) {
-                                        Text("${ui.unreadAlerts}", fontSize = 9.sp)
+                        // Center: Adaptive logo + NetGlass title + strictly LTR live speed strip
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Image(
+                                    painter = painterResource(if (pal.isLight) R.drawable.ic_brand_light else R.drawable.ic_brand_dark),
+                                    contentDescription = "NetGlass",
+                                    modifier = Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)),
+                                )
+                                Text("NetGlass", color = pal.text, fontSize = 17.5.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.5.dp)
+                                            .clip(CircleShape)
+                                            .background(if (ui.error == null) pal.green else pal.danger),
+                                    )
+                                    Text("↓ ${NetGlassApi.fmtSpeed(dlBps)}", color = pal.dlColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                    Text("•", color = pal.textDim, fontSize = 10.sp)
+                                    Text("↑ ${NetGlassApi.fmtSpeed(ulBps)}", color = pal.ulColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+
+                        // End side (RTL left): Alerts Bell + Live Wave Pill
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Surface(
+                                color = pal.card,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, pal.cardBorder),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                IconButton(onClick = { vm.openAlerts() }, modifier = Modifier.size(36.dp)) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (ui.unreadAlerts > 0) {
+                                                Badge(containerColor = pal.danger) {
+                                                    Text("${ui.unreadAlerts}", fontSize = 9.sp)
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.Notifications, contentDescription = null, tint = pal.text, modifier = Modifier.size(19.dp))
                                     }
                                 }
-                            },
+                            }
+
+                            Surface(
+                                color = pal.ulColor.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(99.dp),
+                                border = BorderStroke(1.dp, pal.ulColor.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .width(46.dp)
+                                    .height(34.dp)
+                                    .clickable { vm.setTab(MainTab.LIVE) },
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize().padding(horizontal = 7.dp, vertical = 8.dp)) {
+                                    val w = size.width
+                                    val h = size.height
+                                    val p1 = Path().apply {
+                                        moveTo(0f, h * 0.78f)
+                                        cubicTo(w * 0.2f, h * 0.78f, w * 0.3f, h * 0.15f, w * 0.5f, h * 0.48f)
+                                        cubicTo(w * 0.7f, h * 0.8f, w * 0.8f, h * 0.1f, w, h * 0.72f)
+                                    }
+                                    val p2 = Path().apply {
+                                        moveTo(0f, h * 0.85f)
+                                        cubicTo(w * 0.3f, h * 0.5f, w * 0.5f, h * 0.7f, w * 0.75f, h * 0.4f)
+                                        lineTo(w, h * 0.82f)
+                                    }
+                                    drawPath(p1, color = pal.ulColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+                                    drawPath(p2, color = pal.dlColor.copy(alpha = 0.85f), style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Collapsible Search Bar
+                AnimatedVisibility(visible = ui.showSearchBar) {
+                    Surface(
+                        color = pal.elev,
+                        border = BorderStroke(0.5.dp, pal.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = pal.text)
+                            OutlinedTextField(
+                                value = ui.searchQuery,
+                                onValueChange = { vm.setSearchQuery(it) },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                placeholder = { Text(if (ar) "ابحث باسم الجهاز، IP، MAC أو الشبكة..." else "Search device, IP, MAC, SSID...", fontSize = 12.5.sp) },
+                            )
+                            IconButton(onClick = { vm.toggleSearchBar() }) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, tint = pal.textDim)
+                            }
                         }
                     }
                 }
@@ -166,7 +298,7 @@ private fun NetGlassApp(vm: MainViewModel) {
                         selected = ui.tab == tab,
                         onClick = { vm.setTab(tab) },
                         icon = { Icon(icon, contentDescription = label) },
-                        label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
+                        label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = pal.accent,
                             selectedTextColor = pal.accent,

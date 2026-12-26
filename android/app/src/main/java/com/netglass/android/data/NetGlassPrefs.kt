@@ -12,7 +12,7 @@ class NetGlassPrefs(context: Context) {
         set(value) = prefs.edit().putString("router_host", value.trim().ifEmpty { "192.168.1.1" }).apply()
 
     var themeId: String
-        get() = prefs.getString("theme_id", "aurora") ?: "aurora"
+        get() = prefs.getString("theme_id", "auto_system") ?: "auto_system"
         set(value) = prefs.edit().putString("theme_id", value).apply()
 
     var lang: String
@@ -26,6 +26,14 @@ class NetGlassPrefs(context: Context) {
     var alertsEnabled: Boolean
         get() = prefs.getBoolean("alerts_enabled", true)
         set(value) = prefs.edit().putBoolean("alerts_enabled", value).apply()
+
+    var hideRouterMacs: Boolean
+        get() = prefs.getBoolean("hide_router_macs", true)
+        set(value) = prefs.edit().putBoolean("hide_router_macs", value).apply()
+
+    var lastEffectiveLight: Boolean
+        get() = prefs.getBoolean("last_effective_light", false)
+        set(value) = prefs.edit().putBoolean("last_effective_light", value).apply()
 
     var lastAlertTs: Long
         get() = prefs.getLong("last_alert_ts", 0L)

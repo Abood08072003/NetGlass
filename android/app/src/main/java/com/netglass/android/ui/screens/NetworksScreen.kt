@@ -41,13 +41,17 @@ fun NetworksScreen(ui: MainUiState) {
         items(s?.ssids.orEmpty()) { ss ->
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(ss.ssid, color = pal.text, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text("${ss.band} • CH ${ss.channel} • ${ss.network} (${ss.onlineCount} ${if (ar) "متصل" else "online"})", color = pal.textDim, fontSize = 11.5.sp)
+                        Text(
+                            NetGlassApi.ltr("${ss.band} • CH ${ss.channel} • ${ss.network}") + " (${ss.onlineCount} ${if (ar) "متصل" else "online"})",
+                            color = pal.textDim,
+                            fontSize = 11.5.sp,
+                        )
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(NetGlassApi.fmtBytes(ss.total), color = pal.accent, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                        Text("↓${NetGlassApi.fmtSpeed(ss.liveDlBps)}", color = pal.textDim, fontSize = 11.sp)
+                        Text(NetGlassApi.fmtBytesCompact(ss.total), color = pal.accent, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
+                        Text(NetGlassApi.ltr("↓ ${NetGlassApi.fmtSpeed(ss.liveDlBps)}"), color = pal.textDim, fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -59,11 +63,15 @@ fun NetworksScreen(ui: MainUiState) {
         items(s?.lans.orEmpty()) { ln ->
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(ln.label, color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("${ln.device} • ${ln.cidr} • ${ln.onlineCount} ${if (ar) "متصل" else "online"}", color = pal.textDim, fontSize = 11.5.sp)
+                        Text(
+                            NetGlassApi.ltr("${ln.device} • ${ln.cidr}") + " • ${ln.onlineCount} ${if (ar) "متصل" else "online"}",
+                            color = pal.textDim,
+                            fontSize = 11.5.sp,
+                        )
                     }
-                    Text(NetGlassApi.fmtBytes(ln.total), color = pal.dlColor, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    Text(NetGlassApi.fmtBytesCompact(ln.total), color = pal.dlColor, fontWeight = FontWeight.Bold, fontSize = 13.5.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -74,9 +82,9 @@ fun NetworksScreen(ui: MainUiState) {
         items(s?.wans.orEmpty()) { wn ->
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(wn.name, color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("${wn.proto} • ${wn.ip.ifEmpty { wn.device }}", color = pal.textDim, fontSize = 11.5.sp)
+                        Text(NetGlassApi.ltr("${wn.proto} • ${wn.ip.ifEmpty { wn.device }}"), color = pal.textDim, fontSize = 11.5.sp)
                     }
                     Text(
                         if (wn.up) (if (ar) "● متصل" else "● UP") else (if (ar) "مفصول" else "DOWN"),

@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 object NetGlassApi {
     private val client = OkHttpClient.Builder()
         .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
@@ -26,7 +26,7 @@ object NetGlassApi {
         return "http://$clean/cgi-bin/netglass"
     }
 
-    private suspend fun getJson(host: String, params: Map<String, String>): JSONObject =
+    private suspend fun getRaw(host: String, params: Map<String, String>): Pair<String, String> =
         withContext(Dispatchers.IO) {
             val parsed = baseUrl(host).toHttpUrlOrNull()
                 ?: throw IllegalArgumentException("Invalid router host: $host")
@@ -38,24 +38,211 @@ object NetGlassApi {
                 if (!resp.isSuccessful) {
                     throw RuntimeException("HTTP ${resp.code}: ${body.take(120)}")
                 }
-                JSONObject(body)
+                val cd = resp.header("Content-Disposition").orEmpty()
+                body to cd
             }
         }
+
+    private suspend fun getJson(host: String, params: Map<String, String>): JSONObject {
+        val (body, _) = getRaw(host, params)
+        return JSONObject(body)
+    }
+
+    private fun parseLongOrNestedTotal(parent: JSONObject, key: String): Long {
+        val nested = parent.optJSONObject(key)
+        return if (nested != null) {
+            nested.optLong("total", nested.optLong("rx", 0L) + nested.optLong("tx", 0L))
+        } else {
+            parent.optLong(key, 0L)
+        }
+    }
+
+    private fun parseTimeline(arr: JSONArray?): List<TimelinePoint> {
+        val out = mutableListOf<TimelinePoint>()
+        if (arr == null) return out
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                TimelinePoint(
+                    key = o.optString("key"),
+                    label = o.optString("label"),
+                    rx = o.optLong("rx", 0L),
+                    tx = o.optLong("tx", 0L),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseBlockBadges(arr: JSONArray?): List<DeviceBlockBadge> {
+        val out = mutableListOf<DeviceBlockBadge>()
+        if (arr == null) return out
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                DeviceBlockBadge(
+                    id = o.optString("id"),
+                    network = o.optString("network", "all"),
+                    type = o.optString("type", "internet"),
+                    appCount = o.optInt("app_count", 0),
+                    dlKbps = o.optInt("dl_kbps", 0),
+                    ulKbps = o.optInt("ul_kbps", 0),
+                    limitMb = o.optInt("limit_mb", 0),
+                    quotaPeriod = o.optString("quota_period", "day"),
+                    usedBytes = o.optLong("used_bytes", 0L),
+                    limitBytes = o.optLong("limit_bytes", 0L),
+                    pct = o.optDouble("pct", 0.0),
+                    enforced = o.optBoolean("enforced", false),
+                    startTime = o.optString("start_time"),
+                    endTime = o.optString("end_time"),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseControlRules(arr: JSONArray?): List<ControlRule> {
+        val out = mutableListOf<ControlRule>()
+        if (arr == null) return out
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                ControlRule(
+                    id = o.optString("id"),
+                    label = o.optString("label"),
+                    macs = jsonArrayToStrings(o.optJSONArray("macs")),
+                    network = o.optString("network", "all"),
+                    type = o.optString("type", "internet"),
+                    enabled = o.optBoolean("enabled", true),
+                    apps = jsonArrayToStrings(o.optJSONArray("apps")),
+                    domains = jsonArrayToStrings(o.optJSONArray("domains")),
+                    dlKbps = o.optInt("dl_kbps", 0),
+                    ulKbps = o.optInt("ul_kbps", 0),
+                    quotaPeriod = o.optString("quota_period", "day"),
+                    limitMb = o.optInt("limit_mb", 0),
+                    onExceed = o.optString("on_exceed", "block"),
+                    throttleKbps = o.optInt("throttle_kbps", 512),
+                    startTime = o.optString("start_time", "23:00"),
+                    endTime = o.optString("end_time", "06:00"),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseDynamicState(ds: JSONObject?): Map<String, DynamicRuleState> {
+        val out = mutableMapOf<String, DynamicRuleState>()
+        if (ds == null) return out
+        ds.keys().forEach { k ->
+            val o = ds.optJSONObject(k)
+            if (o != null) {
+                out[k] = DynamicRuleState(
+                    type = o.optString("type"),
+                    usedBytes = o.optLong("used_bytes", 0L),
+                    limitBytes = o.optLong("limit_bytes", 0L),
+                    pct = o.optDouble("pct", 0.0),
+                    exceeded = o.optBoolean("exceeded", false),
+                    enforced = o.optBoolean("enforced", false),
+                )
+            }
+        }
+        return out
+    }
+
+    private fun parseAvailNets(arr: JSONArray?): List<AvailNet> {
+        val out = mutableListOf<AvailNet>()
+        if (arr == null) return out
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                AvailNet(
+                    name = o.optString("name"),
+                    label = o.optString("label", o.optString("name")),
+                    shortLabel = o.optString("short_label", o.optString("name")),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseAppCatalog(arr: JSONArray?): List<AppCatalogItem> {
+        val out = mutableListOf<AppCatalogItem>()
+        if (arr == null) return out
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                AppCatalogItem(
+                    id = o.optString("id"),
+                    ar = o.optString("ar"),
+                    en = o.optString("en"),
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parseDevice(o: JSONObject): DeviceItem {
+        val macs = jsonArrayToStrings(o.optJSONArray("macs"))
+        val ips = jsonArrayToStrings(o.optJSONArray("ips"))
+        val nets = mutableMapOf<String, Long>()
+        o.optJSONObject("networks")?.let { nObj ->
+            nObj.keys().forEach { k -> nets[k] = parseLongOrNestedTotal(nObj, k) }
+        }
+        val mac = o.optString("mac")
+        val alias = o.optString("alias")
+        val hostname = o.optString("hostname")
+        val name = o.optString("name").ifEmpty { alias.ifEmpty { hostname.ifEmpty { mac.uppercase() } } }
+        val blockBadges = parseBlockBadges(o.optJSONArray("blocks"))
+        return DeviceItem(
+            mac = mac,
+            macs = if (macs.isEmpty()) listOf(mac) else macs,
+            name = name,
+            alias = alias,
+            hostname = hostname,
+            icon = o.optString("icon", "device"),
+            rx = o.optLong("rx", 0L),
+            tx = o.optLong("tx", 0L),
+            total = o.optLong("total", 0L),
+            online = o.optBoolean("online", false),
+            currentSsid = o.optString("current_ssid"),
+            currentBand = o.optString("current_band"),
+            currentNet = o.optString("current_net"),
+            signal = o.optInt("signal", 0),
+            rxMbps = o.optDouble("rx_mbps", 0.0),
+            txMbps = o.optDouble("tx_mbps", 0.0),
+            liveRxBps = o.optLong("live_rx_bps", 0L),
+            liveTxBps = o.optLong("live_tx_bps", 0L),
+            ips = ips,
+            networks = nets,
+            isRandomMac = o.optBoolean("is_random_mac", false),
+            mergedCount = o.optInt("merged_count", if (macs.isEmpty()) 1 else macs.size),
+            blocksCount = blockBadges.size,
+            blocks = blockBadges,
+        )
+    }
 
     suspend fun getSummary(
         host: String,
         period: String = "day",
         net: String = "all",
         date: String = "",
+        from: String = "",
+        to: String = "",
+        showRouter: Boolean = false,
     ): SummaryResponse {
         val p = mutableMapOf("action" to "summary", "period" to period, "net" to net)
         if (date.isNotEmpty()) p["date"] = date
+        if (period == "custom") {
+            if (from.isNotEmpty()) p["from"] = from
+            if (to.isNotEmpty()) p["to"] = to
+        }
+        if (showRouter) p["show_router"] = "1"
         val j = getJson(host, p)
 
         val tObj = j.optJSONObject("totals")
         val byNetMap = mutableMapOf<String, Long>()
         tObj?.optJSONObject("by_net")?.let { bn ->
-            bn.keys().forEach { k -> byNetMap[k] = bn.optLong(k, 0L) }
+            bn.keys().forEach { k -> byNetMap[k] = parseLongOrNestedTotal(bn, k) }
         }
         val totals = Totals(
             rx = tObj?.optLong("rx", 0L) ?: 0L,
@@ -65,62 +252,13 @@ object NetGlassApi {
             byNet = byNetMap,
         )
 
-        val timeline = mutableListOf<TimelinePoint>()
-        j.optJSONArray("timeline")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                timeline.add(
-                    TimelinePoint(
-                        key = o.optString("key"),
-                        label = o.optString("label"),
-                        rx = o.optLong("rx", 0L),
-                        tx = o.optLong("tx", 0L),
-                    )
-                )
-            }
-        }
+        val timeline = parseTimeline(j.optJSONArray("timeline"))
 
         val devices = mutableListOf<DeviceItem>()
         j.optJSONArray("devices")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val macs = jsonArrayToStrings(o.optJSONArray("macs"))
-                val ips = jsonArrayToStrings(o.optJSONArray("ips"))
-                val nets = mutableMapOf<String, Long>()
-                o.optJSONObject("networks")?.let { nObj ->
-                    nObj.keys().forEach { k -> nets[k] = nObj.optLong(k, 0L) }
-                }
-                val mac = o.optString("mac")
-                val alias = o.optString("alias")
-                val hostname = o.optString("hostname")
-                val name = o.optString("name").ifEmpty { alias.ifEmpty { hostname.ifEmpty { mac.uppercase() } } }
-                val blocksArr = o.optJSONArray("blocks")
-                devices.add(
-                    DeviceItem(
-                        mac = mac,
-                        macs = if (macs.isEmpty()) listOf(mac) else macs,
-                        name = name,
-                        alias = alias,
-                        hostname = hostname,
-                        icon = o.optString("icon", "device"),
-                        rx = o.optLong("rx", 0L),
-                        tx = o.optLong("tx", 0L),
-                        total = o.optLong("total", 0L),
-                        online = o.optBoolean("online", false),
-                        currentSsid = o.optString("current_ssid"),
-                        currentBand = o.optString("current_band"),
-                        currentNet = o.optString("current_net"),
-                        signal = o.optInt("signal", 0),
-                        rxMbps = o.optDouble("rx_mbps", 0.0),
-                        txMbps = o.optDouble("tx_mbps", 0.0),
-                        liveRxBps = o.optLong("live_rx_bps", 0L),
-                        liveTxBps = o.optLong("live_tx_bps", 0L),
-                        ips = ips,
-                        networks = nets,
-                        isRandomMac = o.optBoolean("is_random_mac", false),
-                        blocksCount = blocksArr?.length() ?: 0,
-                    )
-                )
+                devices.add(parseDevice(o))
             }
         }
 
@@ -212,6 +350,8 @@ object NetGlassApi {
         return SummaryResponse(
             period = j.optString("period", period),
             date = j.optString("date"),
+            from = j.optString("from"),
+            to = j.optString("to"),
             today = j.optString("today"),
             netFilter = j.optString("net_filter", net),
             totals = totals,
@@ -225,6 +365,108 @@ object NetGlassApi {
             liveUlBps = liveObj?.optLong("wan_tx_bps", 0L) ?: 0L,
             onlineCount = liveObj?.optInt("online_count", 0) ?: 0,
             unreadAlerts = j.optInt("unread_alerts", 0),
+        )
+    }
+
+    suspend fun getDevice(
+        host: String,
+        mac: String,
+        period: String = "day",
+        date: String = "",
+        from: String = "",
+        to: String = "",
+    ): DeviceDetailResponse {
+        val p = mutableMapOf("action" to "device", "mac" to mac, "period" to period)
+        if (date.isNotEmpty()) p["date"] = date
+        if (period == "custom") {
+            if (from.isNotEmpty()) p["from"] = from
+            if (to.isNotEmpty()) p["to"] = to
+        }
+        val j = getJson(host, p)
+        val devObj = j.optJSONObject("device") ?: JSONObject().put("mac", mac)
+        val tObj = j.optJSONObject("totals")
+        val rx = tObj?.optLong("rx", 0L) ?: 0L
+        val tx = tObj?.optLong("tx", 0L) ?: 0L
+        val tot = tObj?.optLong("total", rx + tx) ?: (rx + tx)
+        val dev = parseDevice(devObj).copy(rx = rx, tx = tx, total = tot)
+
+        val macsDetail = mutableListOf<MacDetailItem>()
+        j.optJSONArray("macs_detail")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                macsDetail.add(
+                    MacDetailItem(
+                        mac = o.optString("mac"),
+                        random = o.optBoolean("random", false),
+                        online = o.optBoolean("online", false),
+                        ssid = o.optString("ssid"),
+                        hostname = o.optString("hostname"),
+                    )
+                )
+            }
+        }
+
+        val byNet = mutableListOf<NetworkUsageItem>()
+        j.optJSONArray("by_network")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                byNet.add(
+                    NetworkUsageItem(
+                        net = o.optString("net"),
+                        label = o.optString("label", o.optString("net")),
+                        rx = o.optLong("rx", 0L),
+                        tx = o.optLong("tx", 0L),
+                        total = o.optLong("total", 0L),
+                    )
+                )
+            }
+        }
+
+        val bySsid = mutableListOf<SsidUsageItem>()
+        j.optJSONArray("by_ssid")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                bySsid.add(
+                    SsidUsageItem(
+                        ssid = o.optString("ssid"),
+                        net = o.optString("net"),
+                        band = o.optString("band"),
+                        rx = o.optLong("rx", 0L),
+                        tx = o.optLong("tx", 0L),
+                        total = o.optLong("total", 0L),
+                    )
+                )
+            }
+        }
+
+        val protocols = mutableListOf<ProtocolUsageItem>()
+        j.optJSONArray("protocols")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                protocols.add(
+                    ProtocolUsageItem(
+                        name = o.optString("name"),
+                        rx = o.optLong("rx", 0L),
+                        tx = o.optLong("tx", 0L),
+                        total = o.optLong("total", 0L),
+                    )
+                )
+            }
+        }
+
+        return DeviceDetailResponse(
+            device = dev,
+            macsDetail = macsDetail,
+            totals = Totals(rx = rx, tx = tx, total = tot),
+            timeline = parseTimeline(j.optJSONArray("timeline")),
+            byNetwork = byNet,
+            bySsid = bySsid,
+            protocols = protocols,
+            rules = parseControlRules(j.optJSONArray("rules")),
+            dynamicState = parseDynamicState(j.optJSONObject("dynamic_state")),
+            availNets = parseAvailNets(j.optJSONArray("avail_nets")),
+            appCatalog = parseAppCatalog(j.optJSONArray("app_catalog")),
+            hasString = j.optBoolean("has_string", false),
         )
     }
 
@@ -276,80 +518,12 @@ object NetGlassApi {
 
     suspend fun getRules(host: String): RulesResponse {
         val j = getJson(host, mapOf("action" to "rules"))
-        val blocks = mutableListOf<ControlRule>()
-        j.optJSONArray("blocks")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                blocks.add(
-                    ControlRule(
-                        id = o.optString("id"),
-                        label = o.optString("label"),
-                        macs = jsonArrayToStrings(o.optJSONArray("macs")),
-                        network = o.optString("network", "all"),
-                        type = o.optString("type", "internet"),
-                        enabled = o.optBoolean("enabled", true),
-                        apps = jsonArrayToStrings(o.optJSONArray("apps")),
-                        domains = jsonArrayToStrings(o.optJSONArray("domains")),
-                        dlKbps = o.optInt("dl_kbps", 0),
-                        ulKbps = o.optInt("ul_kbps", 0),
-                        quotaPeriod = o.optString("quota_period", "day"),
-                        limitMb = o.optInt("limit_mb", 0),
-                        onExceed = o.optString("on_exceed", "block"),
-                        throttleKbps = o.optInt("throttle_kbps", 512),
-                        startTime = o.optString("start_time", "23:00"),
-                        endTime = o.optString("end_time", "06:00"),
-                    )
-                )
-            }
-        }
-        val dynMap = mutableMapOf<String, DynamicRuleState>()
-        j.optJSONObject("dynamic_state")?.let { ds ->
-            ds.keys().forEach { k ->
-                val o = ds.optJSONObject(k)
-                if (o != null) {
-                    dynMap[k] = DynamicRuleState(
-                        type = o.optString("type"),
-                        usedBytes = o.optLong("used_bytes", 0L),
-                        limitBytes = o.optLong("limit_bytes", 0L),
-                        pct = o.optDouble("pct", 0.0),
-                        exceeded = o.optBoolean("exceeded", false),
-                        enforced = o.optBoolean("enforced", false),
-                    )
-                }
-            }
-        }
-        val availNets = mutableListOf<AvailNet>()
-        j.optJSONArray("avail_nets")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                availNets.add(
-                    AvailNet(
-                        name = o.optString("name"),
-                        label = o.optString("label", o.optString("name")),
-                        shortLabel = o.optString("short_label", o.optString("name")),
-                    )
-                )
-            }
-        }
-        val catalog = mutableListOf<AppCatalogItem>()
-        j.optJSONArray("app_catalog")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                catalog.add(
-                    AppCatalogItem(
-                        id = o.optString("id"),
-                        ar = o.optString("ar"),
-                        en = o.optString("en"),
-                    )
-                )
-            }
-        }
         return RulesResponse(
-            blocks = blocks,
-            dynamicState = dynMap,
-            availNets = availNets,
+            blocks = parseControlRules(j.optJSONArray("blocks")),
+            dynamicState = parseDynamicState(j.optJSONObject("dynamic_state")),
+            availNets = parseAvailNets(j.optJSONArray("avail_nets")),
             hasString = j.optBoolean("has_string", false),
-            appCatalog = catalog,
+            appCatalog = parseAppCatalog(j.optJSONArray("app_catalog")),
         )
     }
 
@@ -368,11 +542,37 @@ object NetGlassApi {
     suspend fun kickDevice(host: String, mac: String): Boolean =
         getJson(host, mapOf("action" to "kick", "mac" to mac)).optBoolean("ok", false)
 
-    suspend fun renameDevice(host: String, mac: String, name: String, icon: String = "phone"): Boolean =
+    suspend fun renameDevice(host: String, mac: String, name: String, icon: String = "device"): Boolean =
         getJson(host, mapOf("action" to "rename", "mac" to mac, "name" to name, "icon" to icon)).optBoolean("ok", false)
+
+    suspend fun mergeDevice(host: String, srcMac: String, targetMac: String): Boolean =
+        getJson(host, mapOf("action" to "merge", "mac" to srcMac, "target_mac" to targetMac)).optBoolean("ok", false)
+
+    suspend fun unmergeDevice(host: String, mac: String): Boolean =
+        getJson(host, mapOf("action" to "unmerge", "mac" to mac)).optBoolean("ok", false)
 
     suspend fun flushStorage(host: String): Boolean =
         getJson(host, mapOf("action" to "flush")).optBoolean("ok", false)
+
+    suspend fun downloadCsv(
+        host: String,
+        period: String,
+        net: String,
+        date: String,
+        from: String = "",
+        to: String = "",
+    ): Pair<String, String> {
+        val p = mutableMapOf("action" to "export_csv", "period" to period, "net" to net)
+        if (date.isNotEmpty()) p["date"] = date
+        if (period == "custom") {
+            if (from.isNotEmpty()) p["from"] = from
+            if (to.isNotEmpty()) p["to"] = to
+        }
+        val (body, cd) = getRaw(host, p)
+        val fname = Regex("filename=\"?([^\";]+)\"?").find(cd)?.groupValues?.getOrNull(1)
+            ?: "netglass-report.csv"
+        return fname to body
+    }
 
     suspend fun getAlerts(host: String): AlertsResponse {
         val j = getJson(host, mapOf("action" to "alerts"))
@@ -421,6 +621,9 @@ object NetGlassApi {
         return out
     }
 
+    /** Isolates text strictly Left-to-Right inside Arabic RTL layouts. */
+    fun ltr(s: String): String = "\u2066$s\u2069"
+
     fun fmtBytes(bytes: Long): String {
         val units = arrayOf("B", "KB", "MB", "GB", "TB")
         var v = bytes.coerceAtLeast(0).toDouble()
@@ -429,8 +632,26 @@ object NetGlassApi {
             v /= 1024.0
             idx++
         }
-        return if (idx == 0) "${v.toLong()} B"
+        val raw = if (idx == 0) "${v.toLong()} B"
         else String.format(Locale.US, "%.2f %s", v, units[idx])
+        return ltr(raw)
+    }
+
+    fun fmtBytesCompact(bytes: Long): String {
+        val units = arrayOf("B", "KB", "MB", "GB", "TB")
+        var v = bytes.coerceAtLeast(0).toDouble()
+        var idx = 0
+        while (v >= 1024.0 && idx < units.lastIndex) {
+            v /= 1024.0
+            idx++
+        }
+        val raw = when {
+            idx == 0 -> "${v.toLong()} B"
+            v >= 100.0 -> String.format(Locale.US, "%.0f %s", v, units[idx])
+            v >= 10.0 -> String.format(Locale.US, "%.1f %s", v, units[idx])
+            else -> String.format(Locale.US, "%.2f %s", v, units[idx])
+        }
+        return ltr(raw)
     }
 
     fun fmtBytesParts(bytes: Long): Pair<String, String> {
@@ -445,16 +666,26 @@ object NetGlassApi {
         return num to units[idx]
     }
 
-    fun fmtSpeed(bps: Long): String {
-        val bytesPerSec = bps.coerceAtLeast(0) / 8.0
+    /** Backend returns bytes/second (matching Web app.js fmtSpeed). */
+    fun fmtSpeed(bytesPerSec: Long): String {
         val units = arrayOf("B/s", "KB/s", "MB/s", "GB/s")
-        var v = bytesPerSec
+        var v = bytesPerSec.coerceAtLeast(0).toDouble()
         var idx = 0
         while (v >= 1024.0 && idx < units.lastIndex) {
             v /= 1024.0
             idx++
         }
-        return if (idx == 0) "${v.toLong()} B/s"
+        val raw = if (idx == 0) "${v.toLong()} B/s"
         else String.format(Locale.US, "%.1f %s", v, units[idx])
+        return ltr(raw)
+    }
+
+    fun fmtKbps(kbps: Int): String {
+        if (kbps <= 0) return "∞"
+        val raw = if (kbps >= 1024) {
+            val m = kbps / 1024.0
+            if (m % 1.0 == 0.0) "${m.toInt()}M" else String.format(Locale.US, "%.1fM", m)
+        } else "${kbps}K"
+        return ltr(raw)
     }
 }

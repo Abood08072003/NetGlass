@@ -15,6 +15,23 @@ data class TimelinePoint(
     val tx: Long,
 )
 
+data class DeviceBlockBadge(
+    val id: String,
+    val network: String,
+    val type: String,
+    val appCount: Int,
+    val dlKbps: Int,
+    val ulKbps: Int,
+    val limitMb: Int,
+    val quotaPeriod: String,
+    val usedBytes: Long,
+    val limitBytes: Long,
+    val pct: Double,
+    val enforced: Boolean,
+    val startTime: String,
+    val endTime: String,
+)
+
 data class DeviceItem(
     val mac: String,
     val macs: List<String>,
@@ -37,7 +54,56 @@ data class DeviceItem(
     val ips: List<String>,
     val networks: Map<String, Long>,
     val isRandomMac: Boolean,
+    val mergedCount: Int,
     val blocksCount: Int,
+    val blocks: List<DeviceBlockBadge> = emptyList(),
+)
+
+data class SsidUsageItem(
+    val ssid: String,
+    val net: String,
+    val band: String,
+    val rx: Long,
+    val tx: Long,
+    val total: Long,
+)
+
+data class NetworkUsageItem(
+    val net: String,
+    val label: String,
+    val rx: Long,
+    val tx: Long,
+    val total: Long,
+)
+
+data class ProtocolUsageItem(
+    val name: String,
+    val rx: Long,
+    val tx: Long,
+    val total: Long,
+)
+
+data class MacDetailItem(
+    val mac: String,
+    val random: Boolean,
+    val online: Boolean,
+    val ssid: String,
+    val hostname: String,
+)
+
+data class DeviceDetailResponse(
+    val device: DeviceItem,
+    val macsDetail: List<MacDetailItem>,
+    val totals: Totals,
+    val timeline: List<TimelinePoint>,
+    val byNetwork: List<NetworkUsageItem>,
+    val bySsid: List<SsidUsageItem>,
+    val protocols: List<ProtocolUsageItem>,
+    val rules: List<ControlRule>,
+    val dynamicState: Map<String, DynamicRuleState>,
+    val availNets: List<AvailNet>,
+    val appCatalog: List<AppCatalogItem>,
+    val hasString: Boolean,
 )
 
 data class SsidInfo(
@@ -90,6 +156,8 @@ data class StorageInfo(
 data class SummaryResponse(
     val period: String,
     val date: String,
+    val from: String,
+    val to: String,
     val today: String,
     val netFilter: String,
     val totals: Totals,

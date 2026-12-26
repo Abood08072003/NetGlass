@@ -1,10 +1,13 @@
 package com.netglass.android.ui.screens
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,11 +51,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.netglass.android.R
 import com.netglass.android.data.NetGlassApi
 import com.netglass.android.ssh.RouterInstaller
 import com.netglass.android.ui.MainUiState
@@ -64,6 +70,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
+    val context = LocalContext.current
     val pal = LocalNetGlassPalette.current
     val ar = ui.lang == "ar"
     val cardShape = RoundedCornerShape(pal.cardRadiusDp.dp)
@@ -80,6 +87,32 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // 0. Adaptive Brand Card (shows live Dark B / Light C logo)
+        item {
+            Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Image(
+                        painter = painterResource(if (pal.isLight) R.drawable.ic_brand_light else R.drawable.ic_brand_dark),
+                        contentDescription = "NetGlass",
+                        modifier = Modifier.size(50.dp).clip(RoundedCornerShape(14.dp)),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(NetGlassApi.ltr("NetGlass v2.0.0"), color = pal.text, fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp)
+                        Text(
+                            if (ar) "أيقونة التطبيق تتبدّل تلقائياً بين الداكن (B) والفاتح (C) حسب المظهر عند الخروج من التطبيق."
+                            else "App icon automatically switches between Dark (B) and Light (C) to match your active theme.",
+                            color = pal.textDim,
+                            fontSize = 11.5.sp,
+                        )
+                    }
+                }
+            }
+        }
+
         // 1. Router Connection Card
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
@@ -133,11 +166,11 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
             }
         }
 
-        // 3. 8-Theme Switcher (6 NetGlass themes + Material You Dark & Light)
+        // 3. Appearance & Themes Switcher (Auto System default + all themes)
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (ar) "المظهر والثيمات (8 ثيمات)" else "Appearance & Themes (8)", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(if (ar) "المظهر والثيمات (تكيّف تلقائي + يدوي)" else "Appearance & Themes", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AppThemeId.entries.forEach { th ->
                             val isSel = ui.themeId == th
@@ -199,7 +232,7 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
             }
         }
 
-        // 5. Storage + Refresh + Language
+        // 5. Storage + Export CSV + Preferences + Hide Router MACs + LuCI
         item {
             val st = ui.summary?.storage
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
@@ -207,7 +240,7 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
                     Text(if (ar) "التخزين والتفضيلات" else "Storage & Preferences", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     if (st != null) {
                         Text(
-                            "${st.type.uppercase()} • ${NetGlassApi.fmtBytes(st.availKb * 1024)} ${if (ar) "متاح" else "free"} (${st.usePct}%)",
+                            NetGlassApi.ltr("${st.type.uppercase()} • ${NetGlassApi.fmtBytesCompact(st.availKb * 1024)} (${st.usePct}%)") + " ${if (ar) "متاح" else "free"}",
                             color = pal.textDim,
                             fontSize = 12.sp,
                         )
@@ -218,27 +251,45 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
                             trackColor = pal.cardBorder,
                         )
                     }
-                    Button(
-                        onClick = { vm.flushStorage() },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.dlColor, contentColor = pal.text),
-                    ) { Text(if (ar) "حفظ السجل على الراوتر الآن" else "Flush History Now") }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.flushStorage() },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.dlColor, contentColor = androidx.compose.ui.graphics.Color.White),
+                        ) { Text(if (ar) "حفظ السجل الآن" else "Flush Now") }
+                        OutlinedButton(
+                            onClick = { vm.exportCsv(context) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (ar) "تصدير CSV" else "Export CSV") }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (ar) "إخفاء عناوين الراوتر الداخلية" else "Hide Router Internal MACs", color = pal.text, fontSize = 13.sp)
+                        Switch(checked = ui.hideRouterMacs, onCheckedChange = { vm.setHideRouterMacs(it) })
+                    }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(1, 3, 5, 10, 0).forEach { sec ->
                             FilterChip(
                                 selected = ui.refreshSec == sec,
                                 onClick = { vm.setRefreshSec(sec) },
-                                label = { Text(if (sec > 0) "${sec}s" else if (ar) "إيقاف" else "Off", fontSize = 11.sp) },
+                                label = { Text(if (sec > 0) NetGlassApi.ltr("${sec}s") else if (ar) "إيقاف" else "Off", fontSize = 11.sp) },
                             )
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = { vm.setLang(if (ar) "en" else "ar") },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(if (ar) "Language: English" else "اللغة: العربية")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { vm.setLang(if (ar) "en" else "ar") },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (ar) "English" else "العربية") }
+                        OutlinedButton(
+                            onClick = {
+                                val url = "http://${ui.routerHost}/cgi-bin/luci"
+                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (ar) "فتح LuCI ↗" else "Open LuCI ↗") }
                     }
                 }
             }

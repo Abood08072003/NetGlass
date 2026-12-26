@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.NetGlass" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#070B14</item>
+    <style name="Theme.NetGlass" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F4F6FA</item>
     </style>
 </resources>

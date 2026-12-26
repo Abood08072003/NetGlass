@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,25 +69,59 @@ fun RulesScreen(ui: MainUiState, vm: MainViewModel) {
     val ar = ui.lang == "ar"
     val rules = ui.rules?.blocks.orEmpty()
     val dynMap = ui.rules?.dynamicState.orEmpty()
+    var typeFilter by remember { mutableStateOf("all") }
+
+    val filtered = remember(rules, typeFilter) {
+        if (typeFilter == "all") rules
+        else if (typeFilter == "block") rules.filter { it.type == "internet" || it.type == "apps" }
+        else rules.filter { it.type == typeFilter }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
     ) {
         item {
             Button(
                 onClick = { vm.setShowAddRule(true) },
                 modifier = Modifier.fillMaxWidth().height(50.dp),
                 shape = RoundedCornerShape(pal.cardRadiusDp.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
+                colors = ButtonDefaults.buttonColors(containerColor = pal.dlColor, contentColor = androidx.compose.ui.graphics.Color.White),
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Text(
-                    if (ar) "  إضافة قاعدة تحكم (متعددة الأجهزة)" else "  Add Control Rule (Multi-Device)",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    if (ar) "  إضافة قاعدة تحكم" else "  Add Control Rule",
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 14.5.sp,
                 )
+            }
+        }
+
+        // Quick type filter chips (matching Stitch Control Rules screen)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                listOf(
+                    "all" to (if (ar) "الكل" else "All"),
+                    "block" to (if (ar) "حظر" else "Block"),
+                    "speed" to (if (ar) "سرعة" else "Speed"),
+                    "quota" to (if (ar) "حصة" else "Quota"),
+                    "schedule" to (if (ar) "جدول" else "Schedule"),
+                ).forEach { (k, lbl) ->
+                    val sel = typeFilter == k
+                    FilterChip(
+                        selected = sel,
+                        onClick = { typeFilter = k },
+                        label = { Text(lbl, fontSize = 12.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = pal.dlColor.copy(alpha = 0.22f),
+                            selectedLabelColor = pal.accent,
+                        ),
+                    )
+                }
             }
         }
 
@@ -102,19 +137,19 @@ fun RulesScreen(ui: MainUiState, vm: MainViewModel) {
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
                 )
-                Surface(color = pal.elev, shape = RoundedCornerShape(99.dp)) {
+                Surface(color = pal.card, shape = RoundedCornerShape(99.dp), border = BorderStroke(1.dp, pal.cardBorder)) {
                     Text(
-                        "${rules.size}",
+                        "${filtered.size}",
                         color = pal.accent,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
                     )
                 }
             }
         }
 
-        if (rules.isEmpty()) {
+        if (filtered.isEmpty()) {
             item {
                 Surface(
                     color = pal.card,
@@ -123,8 +158,8 @@ fun RulesScreen(ui: MainUiState, vm: MainViewModel) {
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        if (ar) "لا توجد قواعد تحكم حالياً — اضغط على الزر بالأعلى لإضافة قاعدة لجهاز أو عدة أجهزة دفعة واحدة."
-                        else "No control rules yet — tap the button above to create a rule for one or multiple devices.",
+                        if (ar) "لا توجد قواعد تحكم حالياً — اضغط «إضافة قاعدة تحكم» لتطبيق قاعدة على جهاز أو عدة أجهزة."
+                        else "No control rules yet — tap Add Control Rule to manage one or multiple devices.",
                         color = pal.textDim,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(22.dp),
@@ -132,7 +167,7 @@ fun RulesScreen(ui: MainUiState, vm: MainViewModel) {
                 }
             }
         } else {
-            items(rules, key = { it.id }) { rule ->
+            items(filtered, key = { it.id }) { rule ->
                 RuleCard(
                     rule = rule,
                     dyn = dynMap[rule.id],
@@ -149,9 +184,7 @@ fun RulesScreen(ui: MainUiState, vm: MainViewModel) {
             ui = ui,
             ar = ar,
             onDismiss = { vm.setShowAddRule(false) },
-            onSubmit = { params ->
-                vm.saveRule(params) { vm.setShowAddRule(false) }
-            },
+            onSubmit = { params -> vm.saveRule(params) { vm.setShowAddRule(false) } },
         )
     }
 }
@@ -165,46 +198,95 @@ private fun RuleCard(
     onDelete: () -> Unit,
 ) {
     val pal = LocalNetGlassPalette.current
-    val summary = when (rule.type) {
-        "internet" -> if (ar) "حجب الإنترنت بالكامل" else "Full Internet Block"
-        "apps" -> if (ar) "حجب تطبيقات: ${(rule.apps + rule.domains).joinToString(", ")}" else "Apps: ${(rule.apps + rule.domains).joinToString(", ")}"
-        "speed" -> "↓ ${rule.dlKbps} Kbps  ↑ ${rule.ulKbps} Kbps"
-        "quota" -> "${rule.limitMb} MB (${rule.quotaPeriod}) → ${rule.onExceed}"
-        "schedule" -> "⏰ ${rule.startTime} → ${rule.endTime}"
-        else -> rule.type
+    val (badgeLabel, badgeColor) = when (rule.type) {
+        "internet" -> (if (ar) "حظر كامل" else "Full Block") to pal.danger
+        "apps" -> (if (ar) "تطبيقات (${(rule.apps + rule.domains).size})" else "Apps (${(rule.apps + rule.domains).size})") to pal.amber
+        "speed" -> NetGlassApi.ltr("${NetGlassApi.fmtKbps(rule.dlKbps)} / ${NetGlassApi.fmtKbps(rule.ulKbps)}") to pal.dlColor
+        "quota" -> NetGlassApi.ltr("${String.format(java.util.Locale.US, "%.2f", rule.limitMb / 1024.0)} GB · ${rule.quotaPeriod}") to pal.ulColor
+        "schedule" -> NetGlassApi.ltr("${rule.startTime}–${rule.endTime}") to pal.amber
+        else -> rule.type to pal.accent
     }
 
+    val devCountLabel = if (ar) "${rule.macs.size} جهاز" else "${rule.macs.size} dev"
+
     Surface(
-        color = pal.card.copy(alpha = if (rule.enabled) 1f else 0.6f),
+        color = pal.card.copy(alpha = if (rule.enabled) 1f else 0.58f),
         shape = RoundedCornerShape(pal.cardRadiusDp.dp),
         border = BorderStroke(1.dp, pal.cardBorder),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(rule.label.ifEmpty { rule.macs.firstOrNull().orEmpty() }, color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(summary, color = pal.accent, fontSize = 12.sp)
+        Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(
-                        "${rule.macs.size} MAC  •  ${if (rule.network == "all") (if (ar) "كل الشبكات" else "All Nets") else rule.network}",
-                        color = pal.textDim,
-                        fontSize = 11.sp,
+                        rule.label.ifEmpty { rule.macs.firstOrNull().orEmpty() },
+                        color = pal.text,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            color = badgeColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(0.5.dp, badgeColor.copy(alpha = 0.4f)),
+                        ) {
+                            Text(badgeLabel, color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                        }
+                        Surface(
+                            color = pal.elev,
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(0.5.dp, pal.cardBorder),
+                        ) {
+                            Text(devCountLabel, color = pal.textDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                        }
+                    }
                 }
                 Switch(checked = rule.enabled, onCheckedChange = { onToggle() })
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = pal.danger)
+                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = pal.danger, modifier = Modifier.size(19.dp))
                 }
             }
+
             if (rule.type == "quota" && dyn != null && dyn.limitBytes > 0) {
                 LinearProgressIndicator(
                     progress = { (dyn.pct / 100.0).toFloat().coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp)),
-                    color = if (dyn.exceeded) pal.danger else pal.amber,
+                    color = if (dyn.exceeded) pal.danger else pal.ulColor,
                     trackColor = pal.cardBorder,
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (rule.enabled) pal.green else pal.textDim),
+                    )
+                    Text(
+                        NetGlassApi.ltr("nftables"),
+                        color = if (rule.enabled) pal.green else pal.textDim,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
                 Text(
-                    "${NetGlassApi.fmtBytes(dyn.usedBytes)} / ${NetGlassApi.fmtBytes(dyn.limitBytes)} (${dyn.pct}%)",
+                    if (rule.type == "quota" && dyn != null && dyn.limitBytes > 0)
+                        NetGlassApi.ltr("${NetGlassApi.fmtBytesCompact(dyn.usedBytes)} / ${NetGlassApi.fmtBytesCompact(dyn.limitBytes)}")
+                    else if (rule.network == "all") (if (ar) "كل الشبكات" else "All Networks")
+                    else rule.network,
                     color = pal.textDim,
                     fontSize = 11.sp,
                 )
@@ -234,7 +316,7 @@ private fun AddMultiDeviceRuleSheet(
     val selectedMacs = remember { mutableStateListOf<String>() }
     val selectedApps = remember { mutableStateListOf<String>() }
     var customDomains by remember { mutableStateOf("") }
-    var dlMbps by remember { mutableStateOf("2") }
+    var dlMbps by remember { mutableStateOf("4") }
     var ulMbps by remember { mutableStateOf("1") }
     var quotaMb by remember { mutableStateOf("2048") }
     var quotaPeriod by remember { mutableStateOf("day") }
@@ -278,28 +360,19 @@ private fun AddMultiDeviceRuleSheet(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Row(modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(
-                        selected = netFilter == "all",
-                        onClick = { netFilter = "all" },
-                        label = { Text(if (ar) "الكل" else "All", fontSize = 11.sp) },
-                    )
+                    FilterChip(selected = netFilter == "all", onClick = { netFilter = "all" }, label = { Text(if (ar) "الكل" else "All", fontSize = 11.sp) })
                     availNets.forEach { n ->
-                        FilterChip(
-                            selected = netFilter == n.name,
-                            onClick = { netFilter = n.name },
-                            label = { Text(n.shortLabel.ifEmpty { n.name }, fontSize = 11.sp) },
-                        )
+                        FilterChip(selected = netFilter == n.name, onClick = { netFilter = n.name }, label = { Text(n.shortLabel.ifEmpty { n.name }, fontSize = 11.sp) })
                     }
                 }
-                TextButton(onClick = {
-                    filtered.forEach { d -> if (!selectedMacs.contains(d.mac)) selectedMacs.add(d.mac) }
-                }) { Text(if (ar) "الكل" else "All", fontSize = 11.sp, color = pal.accent) }
+                TextButton(onClick = { filtered.forEach { d -> if (!selectedMacs.contains(d.mac)) selectedMacs.add(d.mac) } }) {
+                    Text(if (ar) "الكل" else "All", fontSize = 11.sp, color = pal.accent)
+                }
                 TextButton(onClick = { selectedMacs.clear() }) {
                     Text(if (ar) "مسح" else "Clear", fontSize = 11.sp, color = pal.textDim)
                 }
             }
 
-            // Multi-select device list
             Surface(
                 color = pal.card,
                 shape = RoundedCornerShape(12.dp),
@@ -314,9 +387,7 @@ private fun AddMultiDeviceRuleSheet(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (isSel) pal.accent.copy(alpha = 0.16f) else pal.elev)
-                                .clickable {
-                                    if (isSel) selectedMacs.remove(d.mac) else selectedMacs.add(d.mac)
-                                }
+                                .clickable { if (isSel) selectedMacs.remove(d.mac) else selectedMacs.add(d.mac) }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -330,30 +401,18 @@ private fun AddMultiDeviceRuleSheet(
                             ) {
                                 if (isSel) Icon(Icons.Rounded.Check, contentDescription = null, tint = pal.accentText, modifier = Modifier.size(14.dp))
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (d.online) pal.green else pal.textDim),
-                            )
+                            Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(if (d.online) pal.green else pal.textDim))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(d.name, color = pal.text, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(d.ips.firstOrNull().orEmpty().ifEmpty { d.mac.uppercase() }, color = pal.textDim, fontSize = 10.5.sp)
+                                Text(NetGlassApi.ltr(d.ips.firstOrNull().orEmpty().ifEmpty { d.mac.uppercase() }), color = pal.textDim, fontSize = 10.5.sp)
                             }
                         }
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = label,
-                onValueChange = { label = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text(if (ar) "اسم القاعدة (اختياري)" else "Rule Label (Optional)") },
-            )
+            OutlinedTextField(value = label, onValueChange = { label = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text(if (ar) "اسم القاعدة (اختياري)" else "Rule Label (Optional)") })
 
-            // Target network chips
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = targetNet == "all", onClick = { targetNet = "all" }, label = { Text(if (ar) "على كل الشبكات" else "All Networks", fontSize = 11.sp) })
                 availNets.forEach { n ->
@@ -361,14 +420,13 @@ private fun AddMultiDeviceRuleSheet(
                 }
             }
 
-            // Rule Type selector
             Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(
-                    "internet" to if (ar) "إنترنت" else "Internet",
-                    "apps" to if (ar) "تطبيقات" else "Apps",
-                    "speed" to if (ar) "سرعة" else "Speed",
-                    "quota" to if (ar) "حصة" else "Quota",
-                    "schedule" to if (ar) "وقت" else "Time",
+                    "internet" to (if (ar) "إنترنت" else "Internet"),
+                    "apps" to (if (ar) "تطبيقات" else "Apps"),
+                    "speed" to (if (ar) "سرعة" else "Speed"),
+                    "quota" to (if (ar) "حصة" else "Quota"),
+                    "schedule" to (if (ar) "وقت" else "Time"),
                 ).forEach { (k, lbl) ->
                     val sel = ruleType == k
                     FilterChip(
@@ -385,20 +443,10 @@ private fun AddMultiDeviceRuleSheet(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         catalog.forEach { app ->
                             val sel = selectedApps.contains(app.id)
-                            FilterChip(
-                                selected = sel,
-                                onClick = { if (sel) selectedApps.remove(app.id) else selectedApps.add(app.id) },
-                                label = { Text(if (ar) app.ar else app.en, fontSize = 11.sp) },
-                            )
+                            FilterChip(selected = sel, onClick = { if (sel) selectedApps.remove(app.id) else selectedApps.add(app.id) }, label = { Text(if (ar) app.ar else app.en, fontSize = 11.sp) })
                         }
                     }
-                    OutlinedTextField(
-                        value = customDomains,
-                        onValueChange = { customDomains = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(if (ar) "مواقع مخصصة (reddit.com, ...)" else "Custom domains") },
-                        singleLine = true,
-                    )
+                    OutlinedTextField(value = customDomains, onValueChange = { customDomains = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (ar) "مواقع مخصصة (reddit.com, ...)" else "Custom domains") }, singleLine = true)
                 }
                 "speed" -> {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -408,7 +456,7 @@ private fun AddMultiDeviceRuleSheet(
                 }
                 "quota" -> {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("day" to if (ar) "يومي" else "Day", "week" to if (ar) "أسبوعي" else "Week", "month" to if (ar) "شهري" else "Month").forEach { (k, lbl) ->
+                        listOf("day" to (if (ar) "يومي" else "Day"), "week" to (if (ar) "أسبوعي" else "Week"), "month" to (if (ar) "شهري" else "Month")).forEach { (k, lbl) ->
                             FilterChip(selected = quotaPeriod == k, onClick = { quotaPeriod = k }, label = { Text(lbl, fontSize = 11.sp) })
                         }
                     }
@@ -445,15 +493,10 @@ private fun AddMultiDeviceRuleSheet(
                         "enabled" to "1",
                     )
                     when (ruleType) {
-                        "apps" -> {
-                            p["apps"] = selectedApps.joinToString(",")
-                            p["domains"] = customDomains.trim()
-                        }
+                        "apps" -> { p["apps"] = selectedApps.joinToString(","); p["domains"] = customDomains.trim() }
                         "speed" -> {
-                            val dl = ((dlMbps.toDoubleOrNull() ?: 0.0) * 1024).toInt()
-                            val ul = ((ulMbps.toDoubleOrNull() ?: 0.0) * 1024).toInt()
-                            p["dl_kbps"] = dl.toString()
-                            p["ul_kbps"] = ul.toString()
+                            p["dl_kbps"] = ((dlMbps.toDoubleOrNull() ?: 0.0) * 1024).toInt().toString()
+                            p["ul_kbps"] = ((ulMbps.toDoubleOrNull() ?: 0.0) * 1024).toInt().toString()
                         }
                         "quota" -> {
                             p["quota_period"] = quotaPeriod
@@ -461,20 +504,14 @@ private fun AddMultiDeviceRuleSheet(
                             p["on_exceed"] = onExceed
                             p["throttle_kbps"] = "512"
                         }
-                        "schedule" -> {
-                            p["start_time"] = startTime.trim()
-                            p["end_time"] = endTime.trim()
-                        }
+                        "schedule" -> { p["start_time"] = startTime.trim(); p["end_time"] = endTime.trim() }
                     }
                     onSubmit(p)
                 },
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
             ) {
-                Text(
-                    if (ar) "تطبيق القاعدة على ${selectedMacs.size} جهاز" else "Apply to ${selectedMacs.size} device(s)",
-                    fontWeight = FontWeight.Bold,
-                )
+                Text(if (ar) "تطبيق القاعدة على ${selectedMacs.size} جهاز" else "Apply to ${selectedMacs.size} device(s)", fontWeight = FontWeight.Bold)
             }
         }
     }

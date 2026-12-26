@@ -41,13 +41,13 @@ fun LiveScreen(ui: MainUiState) {
                 Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.dlColor.copy(alpha = 0.4f)), modifier = Modifier.weight(1f)) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(if (ar) "↓ التحميل الآن" else "↓ Live Download", color = pal.textDim, fontSize = 12.sp)
-                        Text(NetGlassApi.fmtSpeed(live?.wanRxBps ?: 0L), color = pal.dlColor, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        Text(NetGlassApi.fmtSpeed(live?.wanRxBps ?: 0L), color = pal.dlColor, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, maxLines = 1, softWrap = false)
                     }
                 }
                 Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.ulColor.copy(alpha = 0.4f)), modifier = Modifier.weight(1f)) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(if (ar) "↑ الرفع الآن" else "↑ Live Upload", color = pal.textDim, fontSize = 12.sp)
-                        Text(NetGlassApi.fmtSpeed(live?.wanTxBps ?: 0L), color = pal.ulColor, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                        Text(NetGlassApi.fmtSpeed(live?.wanTxBps ?: 0L), color = pal.ulColor, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -55,8 +55,8 @@ fun LiveScreen(ui: MainUiState) {
 
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(if (ar) "حركة البيانات المباشرة" else "Live Traffic Graph", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (ar) "حركة البيانات المباشرة" else "Live Traffic Graph", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                     LiveWaveChart(history = live?.speedHistory.orEmpty())
                 }
             }
@@ -74,13 +74,17 @@ fun LiveScreen(ui: MainUiState) {
         items(live?.onlineClients.orEmpty(), key = { it.mac }) { c ->
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(c.name, color = pal.text, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
-                        Text("${c.ip} • ${c.ssid} (${c.band}) • ${c.signal} dBm • ${c.rxMbps}/${c.txMbps} Mbps", color = pal.textDim, fontSize = 11.sp)
+                        Text(
+                            NetGlassApi.ltr("${c.ip} • ${c.ssid} (${c.band}) • ${c.signal} dBm"),
+                            color = pal.textDim,
+                            fontSize = 11.sp,
+                        )
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("↓${NetGlassApi.fmtSpeed(c.liveRxBps)}", color = pal.dlColor, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text("↑${NetGlassApi.fmtSpeed(c.liveTxBps)}", color = pal.ulColor, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(NetGlassApi.ltr("↓ ${NetGlassApi.fmtSpeed(c.liveRxBps)}"), color = pal.dlColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text(NetGlassApi.ltr("↑ ${NetGlassApi.fmtSpeed(c.liveTxBps)}"), color = pal.ulColor, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
             }
