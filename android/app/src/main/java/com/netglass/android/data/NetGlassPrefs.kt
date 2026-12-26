@@ -27,6 +27,22 @@ class NetGlassPrefs(context: Context) {
         get() = prefs.getBoolean("alerts_enabled", true)
         set(value) = prefs.edit().putBoolean("alerts_enabled", value).apply()
 
+    var liveSpeedNotif: Boolean
+        get() = prefs.getBoolean("live_speed_notif", false)
+        set(value) = prefs.edit().putBoolean("live_speed_notif", value).apply()
+
+    var biometricLock: Boolean
+        get() = prefs.getBoolean("biometric_lock", false)
+        set(value) = prefs.edit().putBoolean("biometric_lock", value).apply()
+
+    var deviceSort: String
+        get() = prefs.getString("device_sort", "usage") ?: "usage"
+        set(value) = prefs.edit().putString("device_sort", value).apply()
+
+    var notifPrompted: Boolean
+        get() = prefs.getBoolean("notif_prompted", false)
+        set(value) = prefs.edit().putBoolean("notif_prompted", value).apply()
+
     var hideRouterMacs: Boolean
         get() = prefs.getBoolean("hide_router_macs", true)
         set(value) = prefs.edit().putBoolean("hide_router_macs", value).apply()

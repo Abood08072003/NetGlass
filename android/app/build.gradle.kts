@@ -12,17 +12,46 @@ android {
         applicationId = "com.netglass.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
+    }
+
+    val keystorePath = System.getenv("NETGLASS_KEYSTORE_PATH")
+    val keystorePass = System.getenv("NETGLASS_KEYSTORE_PASS")
+    val keyAliasVal = System.getenv("NETGLASS_KEY_ALIAS")
+    val keyPassVal = System.getenv("NETGLASS_KEY_PASS")
+    val hasReleaseKey = !keystorePath.isNullOrBlank() &&
+        file(keystorePath).exists() &&
+        !keystorePass.isNullOrBlank() &&
+        !keyAliasVal.isNullOrBlank() &&
+        !keyPassVal.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePass
+                keyAlias = keyAliasVal
+                keyPassword = keyPassVal
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
@@ -37,6 +66,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -51,12 +81,15 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.biometric:biometric:1.1.0")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.11.00")
     implementation(composeBom)
+    implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")

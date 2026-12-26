@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -50,7 +49,7 @@ import kotlin.math.max
 fun StackedUsageBarChart(
     points: List<TimelinePoint>,
     modifier: Modifier = Modifier,
-    chartHeight: Dp = 148.dp,
+    chartHeight: Dp = 152.dp,
     ar: Boolean = true,
     showLegend: Boolean = true,
 ) {
@@ -62,55 +61,47 @@ fun StackedUsageBarChart(
     val sel = points.getOrNull(selectedIdx)
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Legend + Peak Pill row
+        // Header row: Title / tooltip + Peak
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (showLegend && sel == null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(pal.dlColor))
-                        Text(if (ar) "تحميل" else "DL", color = pal.textDim, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(pal.ulColor))
-                        Text(if (ar) "رفع" else "UL", color = pal.textDim, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
+            if (sel != null) {
+                Text(
+                    text = NetGlassApi.ltr("${sel.label}  ↓${NetGlassApi.fmtBytesCompact(sel.rx)}  ↑${NetGlassApi.fmtBytesCompact(sel.tx)}"),
+                    color = pal.accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            } else if (showLegend) {
+                Text(
+                    text = if (ar) "استهلاك البيانات" else "Data Usage",
+                    color = pal.text,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             } else {
                 Text(
-                    text = if (sel != null) NetGlassApi.ltr("${sel.label}  ↓${NetGlassApi.fmtBytesCompact(sel.rx)}  ↑${NetGlassApi.fmtBytesCompact(sel.tx)}") else "",
-                    color = pal.accent,
+                    text = "",
                     fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
                 )
             }
 
-            Surface(
-                color = pal.accent.copy(alpha = 0.14f),
-                shape = RoundedCornerShape(99.dp),
-            ) {
-                Text(
-                    text = NetGlassApi.fmtBytesCompact(maxVal.toLong()),
-                    color = pal.accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
+            Text(
+                text = NetGlassApi.fmtBytesCompact(maxVal.toLong()),
+                color = if (pal.useGlowStyle) pal.textDim else pal.accent,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
 
-        // Strictly LTR chart + time axis so 00:00 -> 12:00 -> 23:00 never reverses in RTL
+        // Strictly LTR chart + time axis so 00:00 -> 06:00 -> 12:00 -> 18:00 -> 23:00 never flips in RTL
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Canvas(
                 modifier = Modifier
@@ -128,17 +119,19 @@ fun StackedUsageBarChart(
                 if (points.isEmpty()) return@Canvas
                 val n = points.size
                 val slotW = size.width / n
-                val barW = (slotW * 0.64f).coerceAtLeast(3f)
+                val barW = (slotW * 0.60f).coerceAtLeast(3f)
                 val gap = (slotW - barW) / 2f
                 val r = pal.barRadiusDp.dp.toPx()
 
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
                 for (g in 1..3) {
                     val y = size.height * (g / 4f)
                     drawLine(
-                        color = pal.cardBorder.copy(alpha = 0.35f),
+                        color = pal.cardBorder.copy(alpha = 0.45f),
                         start = Offset(0f, y),
                         end = Offset(size.width, y),
                         strokeWidth = 1f,
+                        pathEffect = if (pal.useGlowStyle) dashEffect else null,
                     )
                 }
 
@@ -149,47 +142,76 @@ fun StackedUsageBarChart(
                     val dlH = if (total > 0f) (pt.rx.toFloat() / total) * totalH else 0f
                     val ulH = (totalH - dlH).coerceAtLeast(0f)
 
-                    // Subtle empty slot rail
                     drawRoundRect(
-                        color = pal.cardBorder.copy(alpha = 0.14f),
+                        color = pal.cardBorder.copy(alpha = if (pal.useGlowStyle) 0.16f else 0.12f),
                         topLeft = Offset(x, 0f),
                         size = Size(barW, size.height),
                         cornerRadius = CornerRadius(r, r),
                     )
 
-                    val alpha = if (selectedIdx == -1 || selectedIdx == idx) 1f else 0.36f
-                    // Download on bottom, Upload stacked cleanly on top (matching Stitch)
-                    if (dlH > 0f) {
-                        drawRoundRect(
-                            color = pal.dlColor.copy(alpha = alpha),
-                            topLeft = Offset(x, size.height - dlH),
-                            size = Size(barW, dlH),
-                            cornerRadius = CornerRadius(r, r),
-                        )
-                    }
-                    if (ulH > 0f) {
-                        val gapPx = if (dlH > 2f && ulH > 2f) 1.5.dp.toPx() else 0f
-                        val topY = (size.height - totalH - gapPx).coerceAtLeast(0f)
-                        drawRoundRect(
-                            color = pal.ulColor.copy(alpha = alpha),
-                            topLeft = Offset(x, topY),
-                            size = Size(barW, ulH),
-                            cornerRadius = CornerRadius(r, r),
-                        )
+                    val alpha = if (selectedIdx == -1 || selectedIdx == idx) 1f else 0.35f
+                    if (pal.useGlowStyle) {
+                        // Glass Aurora / Daylight gradient stacked bars
+                        if (totalH > 0f) {
+                            drawRoundRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        pal.ulColor.copy(alpha = alpha),
+                                        pal.dlColor.copy(alpha = alpha),
+                                        pal.ulGradEnd.copy(alpha = alpha),
+                                    ),
+                                    startY = size.height - totalH,
+                                    endY = size.height,
+                                ),
+                                topLeft = Offset(x, size.height - totalH),
+                                size = Size(barW, totalH),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
+                    } else {
+                        if (dlH > 0f) {
+                            drawRoundRect(
+                                color = pal.dlColor.copy(alpha = alpha),
+                                topLeft = Offset(x, size.height - dlH),
+                                size = Size(barW, dlH),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
+                        if (ulH > 0f) {
+                            val gapPx = if (dlH > 2f && ulH > 2f) 1.5.dp.toPx() else 0f
+                            val topY = (size.height - totalH - gapPx).coerceAtLeast(0f)
+                            drawRoundRect(
+                                color = pal.ulColor.copy(alpha = alpha),
+                                topLeft = Offset(x, topY),
+                                size = Size(barW, ulH),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
                     }
                 }
             }
 
-            if (points.size >= 2) {
+            if (points.size >= 5) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text(points.first().label, color = pal.textDim, fontSize = 11.sp, maxLines = 1)
-                    Text(points[points.size / 2].label, color = pal.textDim, fontSize = 11.sp, maxLines = 1)
-                    Text(points.last().label, color = pal.textDim, fontSize = 11.sp, maxLines = 1)
+                    val indices = listOf(0, points.size / 4, points.size / 2, (points.size * 3) / 4, points.lastIndex)
+                    indices.forEach { i ->
+                        Text(points[i].label, color = pal.textDim, fontSize = 10.5.sp, maxLines = 1)
+                    }
+                }
+            } else if (points.size >= 2) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 7.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(points.first().label, color = pal.textDim, fontSize = 10.5.sp, maxLines = 1)
+                    Text(points.last().label, color = pal.textDim, fontSize = 10.5.sp, maxLines = 1)
                 }
             }
         }
@@ -200,58 +222,119 @@ fun StackedUsageBarChart(
 fun UsageDonutRing(
     rx: Long,
     tx: Long,
-    sizeDp: Dp = 96.dp,
+    ar: Boolean = true,
+    sizeDp: Dp = 114.dp,
 ) {
     val pal = LocalNetGlassPalette.current
     val total = (rx + tx).coerceAtLeast(0L)
-    val (numStr, unitStr) = NetGlassApi.fmtBytesParts(total)
+    val totalText = NetGlassApi.fmtBytesCompact(total)
     val dlSweep = if (total > 0L) (rx.toFloat() / total.toFloat()) * 360f else 0f
     val ulSweep = if (total > 0L) (360f - dlSweep) else 0f
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(modifier = Modifier.size(sizeDp), contentAlignment = Alignment.Center) {
-            Canvas(modifier = Modifier.fillMaxSize().padding(5.dp)) {
-                val strokeW = 9.dp.toPx()
-                drawArc(
-                    color = pal.cardBorder.copy(alpha = 0.65f),
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    style = Stroke(width = strokeW),
-                )
-                if (dlSweep > 0f) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(if (pal.useGlowStyle) 8.dp else 5.dp)) {
+                val strokeW = 9.5.dp.toPx()
+                if (pal.useGlowStyle) {
+                    // Subtle outer concentric halo arcs (only in Glass Aurora / Glass Daylight!)
+                    val haloInset = -5.dp.toPx()
+                    val haloSize = Size(size.width - haloInset * 2, size.height - haloInset * 2)
+                    val haloTopLeft = Offset(haloInset, haloInset)
                     drawArc(
-                        color = pal.dlColor,
-                        startAngle = -90f,
-                        sweepAngle = dlSweep,
+                        color = pal.dlColor.copy(alpha = 0.25f),
+                        startAngle = -140f,
+                        sweepAngle = 100f,
                         useCenter = false,
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        topLeft = haloTopLeft,
+                        size = haloSize,
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                     )
-                }
-                if (ulSweep > 0f) {
                     drawArc(
-                        color = pal.ulColor,
-                        startAngle = -90f + dlSweep,
-                        sweepAngle = ulSweep,
+                        color = pal.ulColor.copy(alpha = 0.28f),
+                        startAngle = 40f,
+                        sweepAngle = 100f,
                         useCenter = false,
-                        style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        topLeft = haloTopLeft,
+                        size = haloSize,
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
                     )
+                    // Soft glow track
+                    drawArc(
+                        color = pal.cardBorder.copy(alpha = 0.55f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = strokeW + 6.dp.toPx()),
+                    )
+                    if (dlSweep > 0f) {
+                        drawArc(
+                            brush = Brush.sweepGradient(listOf(pal.ulGradEnd, pal.dlColor, pal.ulColor, pal.ulGradEnd)),
+                            startAngle = -90f,
+                            sweepAngle = dlSweep,
+                            useCenter = false,
+                            style = Stroke(width = strokeW + 3.dp.toPx(), cap = StrokeCap.Round),
+                            alpha = 0.25f,
+                        )
+                        drawArc(
+                            brush = Brush.sweepGradient(listOf(pal.ulGradEnd, pal.dlColor, pal.dlGradEnd, pal.ulGradEnd)),
+                            startAngle = -90f,
+                            sweepAngle = dlSweep,
+                            useCenter = false,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        )
+                    }
+                    if (ulSweep > 0f) {
+                        drawArc(
+                            brush = Brush.linearGradient(listOf(pal.dlGradEnd, pal.ulColor)),
+                            startAngle = -90f + dlSweep,
+                            sweepAngle = ulSweep,
+                            useCenter = false,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        )
+                    }
+                } else {
+                    // Clean flat ring for Obsidian, Daylight, Bento, Telemetry, Sunset, Material You
+                    drawArc(
+                        color = pal.cardBorder.copy(alpha = 0.65f),
+                        startAngle = 0f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        style = Stroke(width = strokeW),
+                    )
+                    if (dlSweep > 0f) {
+                        drawArc(
+                            color = pal.dlColor,
+                            startAngle = -90f,
+                            sweepAngle = dlSweep,
+                            useCenter = false,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        )
+                    }
+                    if (ulSweep > 0f) {
+                        drawArc(
+                            color = pal.ulColor,
+                            startAngle = -90f + dlSweep,
+                            sweepAngle = ulSweep,
+                            useCenter = false,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        )
+                    }
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    numStr,
+                    totalText,
                     color = pal.text,
-                    fontSize = 17.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     maxLines = 1,
                     softWrap = false,
                 )
                 Text(
-                    unitStr,
+                    if (ar) "إجمالي الاستهلاك" else "Total Usage",
                     color = pal.textDim,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,
                 )

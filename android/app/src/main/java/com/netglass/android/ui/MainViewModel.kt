@@ -5,14 +5,19 @@ import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.netglass.android.BuildConfig
 import com.netglass.android.data.AlertItem
+import com.netglass.android.data.AppUpdater
 import com.netglass.android.data.DeviceDetailResponse
 import com.netglass.android.data.DeviceItem
 import com.netglass.android.data.LiveResponse
+import com.netglass.android.data.LiveSpeedState
 import com.netglass.android.data.NetGlassApi
 import com.netglass.android.data.NetGlassPrefs
+import com.netglass.android.data.ReleaseInfo
 import com.netglass.android.data.RulesResponse
 import com.netglass.android.data.SummaryResponse
+import com.netglass.android.service.LiveSpeedService
 import com.netglass.android.ui.theme.AppThemeId
 import com.netglass.android.widget.NetGlassWidgetProvider
 import com.netglass.android.worker.AlertPollWorker
@@ -24,6 +29,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -40,12 +47,14 @@ data class MainUiState(
     val searchQuery: String = "",
     val showSearchBar: Boolean = false,
     val hideRouterMacs: Boolean = true,
+    val deviceSort: String = "usage",
     val summary: SummaryResponse? = null,
     val live: LiveResponse? = null,
     val rules: RulesResponse? = null,
     val alerts: List<AlertItem> = emptyList(),
     val unreadAlerts: Int = 0,
     val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
     val error: String? = null,
     val toast: String? = null,
     val themeId: AppThemeId = AppThemeId.AUTO_SYSTEM,
@@ -53,6 +62,8 @@ data class MainUiState(
     val routerHost: String = "192.168.1.1",
     val refreshSec: Int = 3,
     val alertsEnabled: Boolean = true,
+    val liveSpeedNotif: Boolean = false,
+    val biometricLock: Boolean = false,
     val selectedDevice: DeviceItem? = null,
     val deviceDetail: DeviceDetailResponse? = null,
     val isLoadingDeviceDetail: Boolean = false,
@@ -61,11 +72,15 @@ data class MainUiState(
     val showInstallerSheet: Boolean = false,
     val showDatePicker: Boolean = false,
     val showCustomRangePicker: Boolean = false,
+    val checkingUpdate: Boolean = false,
+    val availableUpdate: ReleaseInfo? = null,
+    val updateProgress: Float? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = NetGlassPrefs(application)
     private val dateFmt = DateTimeFormatter.ISO_LOCAL_DATE
+
     private val _ui = MutableStateFlow(
         MainUiState(
             themeId = AppThemeId.fromId(prefs.themeId),
@@ -73,15 +88,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             routerHost = prefs.routerHost,
             refreshSec = prefs.refreshSec,
             alertsEnabled = prefs.alertsEnabled,
+            liveSpeedNotif = prefs.liveSpeedNotif,
+            biometricLock = prefs.biometricLock,
             hideRouterMacs = prefs.hideRouterMacs,
+            deviceSort = prefs.deviceSort,
         )
     )
     val ui: StateFlow<MainUiState> = _ui.asStateFlow()
 
+    // Isolated flow for 3s live speed ticks so scrolling lists never recompose
+    private val _liveSpeed = MutableStateFlow(LiveSpeedState())
+    val liveSpeed: StateFlow<LiveSpeedState> = _liveSpeed.asStateFlow()
+
+    @Volatile
+    var isUserScrolling: Boolean = false
+
     private var pollJob: Job? = null
+    private var tickCount = 0
 
     init {
         AlertPollWorker.schedule(application, prefs.alertsEnabled)
+        if (prefs.liveSpeedNotif && AlertPollWorker.hasNotificationPermission(application)) {
+            runCatching { LiveSpeedService.start(application) }
+        }
         refreshAll()
         restartPolling()
     }
@@ -101,6 +130,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return effectiveToday()
     }
 
+    fun shouldPromptNotificationPermission(): Boolean = !prefs.notifPrompted
+    fun markNotificationPrompted() { prefs.notifPrompted = true }
+
     fun setEffectiveLight(isLight: Boolean) {
         if (prefs.lastEffectiveLight != isLight) {
             prefs.lastEffectiveLight = isLight
@@ -109,11 +141,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTab(tab: MainTab) {
+        if (_ui.value.tab == tab) return
         _ui.update { it.copy(tab = tab) }
         when (tab) {
-            MainTab.RULES -> loadRules()
-            MainTab.LIVE -> loadLive()
-            else -> loadSummary()
+            MainTab.RULES -> if (_ui.value.rules == null) loadRules()
+            MainTab.LIVE -> loadLive(includeFullList = true)
+            else -> if (_ui.value.summary == null) loadSummary()
         }
     }
 
@@ -123,12 +156,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val curFrom = _ui.value.customFrom.ifEmpty { t.minusDays(6).format(dateFmt) }
             val curTo = _ui.value.customTo.ifEmpty { t.format(dateFmt) }
             _ui.update {
-                it.copy(
-                    period = "custom",
-                    customFrom = curFrom,
-                    customTo = curTo,
-                    showCustomRangePicker = true,
-                )
+                it.copy(period = "custom", customFrom = curFrom, customTo = curTo, showCustomRangePicker = true)
             }
             return
         }
@@ -169,6 +197,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSummary()
     }
 
+    fun setDeviceSort(sort: String) {
+        prefs.deviceSort = sort
+        _ui.update { it.copy(deviceSort = sort) }
+    }
+
     fun toggleSearchBar() {
         _ui.update {
             val next = !it.showSearchBar
@@ -192,6 +225,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setLang(lang: String) {
         prefs.lang = lang
         _ui.update { it.copy(lang = lang) }
+    }
+
+    fun setBiometricLock(enabled: Boolean) {
+        prefs.biometricLock = enabled
+        _ui.update { it.copy(biometricLock = enabled) }
+        showToast(if (enabled) tr("تم تفعيل القفل بالبصمة", "Biometric lock enabled") else tr("تم إيقاف القفل بالبصمة", "Biometric lock disabled"))
+    }
+
+    fun setLiveSpeedNotif(enabled: Boolean) {
+        prefs.liveSpeedNotif = enabled
+        _ui.update { it.copy(liveSpeedNotif = enabled) }
+        val app = getApplication<Application>()
+        if (enabled) {
+            runCatching { LiveSpeedService.start(app) }
+            showToast(tr("تم تشغيل إشعار السرعة المباشرة", "Live speed notification started"))
+        } else {
+            runCatching { LiveSpeedService.stop(app) }
+            showToast(tr("تم إيقاف إشعار السرعة المباشرة", "Live speed notification stopped"))
+        }
     }
 
     fun setRouterHost(host: String) {
@@ -236,6 +288,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         showToast(if (enabled) tr("تم تفعيل إشعارات التنبيهات", "Notifications enabled") else tr("تم إيقاف الإشعارات", "Notifications disabled"))
     }
 
+    fun sendTestAlertNotification() {
+        val ar = _ui.value.lang == "ar"
+        val msg = if (ar) "تنبيه تجريبي: الإشعارات تعمل بشكل سليم ✓" else "Test alert: Notifications are working ✓"
+        AlertPollWorker.postAlertNotification(
+            context = getApplication(),
+            notifId = 4288,
+            title = "NetGlass",
+            message = msg,
+        )
+        showToast(tr("تم إرسال إشعار تجريبي", "Test notification sent"))
+    }
+
     fun checkAlertsNow() {
         viewModelScope.launch {
             try {
@@ -247,10 +311,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         getApplication(),
                         resp.unread.coerceAtLeast(1),
                         last.name.ifEmpty { last.type },
+                        mac = last.mac,
                     )
-                    showToast(tr("تم إرسال إشعار تجريبي", "Notification sent"))
+                    showToast(tr("تم إرسال إشعار بأحدث تنبيه", "Notification sent"))
                 } else {
-                    showToast(tr("لا توجد تنبيهات جديدة", "No new alerts"))
+                    sendTestAlertNotification()
                 }
             } catch (e: Exception) {
                 showToast(e.message ?: "Error")
@@ -258,11 +323,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            _ui.update { it.copy(checkingUpdate = true) }
+            try {
+                val info = AppUpdater.checkLatest(BuildConfig.VERSION_NAME)
+                _ui.update { it.copy(checkingUpdate = false, availableUpdate = info) }
+                showToast(
+                    if (info.hasUpdate) tr("يتوفر تحديث جديد: ${info.tag}", "New update available: ${info.tag}")
+                    else tr("أنت على أحدث إصدار (${BuildConfig.VERSION_NAME})", "You are on the latest version")
+                )
+            } catch (e: Exception) {
+                _ui.update { it.copy(checkingUpdate = false) }
+                showToast(tr("تعذّر التحقق من التحديثات", "Failed to check updates"))
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context, release: ReleaseInfo) {
+        viewModelScope.launch {
+            _ui.update { it.copy(updateProgress = 0.01f) }
+            try {
+                AppUpdater.downloadAndInstall(context, release) { p ->
+                    _ui.update { it.copy(updateProgress = p) }
+                }
+                _ui.update { it.copy(updateProgress = null) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(updateProgress = null) }
+                showToast(e.message ?: tr("فشل تحميل التحديث", "Update download failed"))
+            }
+        }
+    }
+
     fun openDevice(device: DeviceItem?) {
         _ui.update { it.copy(selectedDevice = device, deviceDetail = null, isLoadingDeviceDetail = device != null) }
-        if (device != null) {
-            loadDeviceDetail(device.mac)
-        }
+        if (device != null) loadDeviceDetail(device.mac)
     }
 
     fun loadDeviceDetail(mac: String) {
@@ -318,12 +413,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun consumeToast() = _ui.update { it.copy(toast = null) }
-
     private fun showToast(msg: String) = _ui.update { it.copy(toast = msg) }
+
+    fun pullToRefresh() {
+        viewModelScope.launch {
+            _ui.update { it.copy(isRefreshing = true) }
+            try {
+                val st = _ui.value
+                val s = NetGlassApi.getSummary(
+                    host = st.routerHost,
+                    period = st.period,
+                    net = st.netFilter,
+                    date = st.selectedDate,
+                    from = st.customFrom,
+                    to = st.customTo,
+                    showRouter = !st.hideRouterMacs,
+                )
+                val l = NetGlassApi.getLive(st.routerHost)
+                val r = NetGlassApi.getRules(st.routerHost)
+                _liveSpeed.value = LiveSpeedState(l.wanRxBps, l.wanTxBps, l.onlineClients.size, true)
+                _ui.update { it.copy(summary = s, live = l, rules = r, unreadAlerts = s.unreadAlerts, error = null, isRefreshing = false) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(error = e.message ?: "Connection failed", isRefreshing = false) }
+            }
+        }
+    }
 
     fun refreshAll() {
         loadSummary()
-        loadLive()
+        loadLive(includeFullList = true)
         loadRules()
     }
 
@@ -348,12 +466,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadLive() {
+    fun loadLive(includeFullList: Boolean = false) {
         viewModelScope.launch {
             try {
                 val l = NetGlassApi.getLive(_ui.value.routerHost)
-                _ui.update { it.copy(live = l, error = null) }
-            } catch (_: Exception) {}
+                _liveSpeed.value = LiveSpeedState(l.wanRxBps, l.wanTxBps, l.onlineClients.size, true)
+                if (includeFullList || _ui.value.tab == MainTab.LIVE) {
+                    _ui.update { it.copy(live = l, error = null) }
+                }
+            } catch (_: Exception) {
+                _liveSpeed.update { it.copy(connected = false) }
+            }
         }
     }
 
@@ -412,7 +535,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (ok) tr("تم فصل الجهاز من الواي فاي (10 ث)", "Device kicked from Wi-Fi (10s)")
                 else tr("الجهاز غير متصل بالواي فاي حالياً", "Device is not online on Wi-Fi")
             )
-            loadLive()
+            loadLive(includeFullList = true)
             loadSummary()
         }
     }
@@ -475,8 +598,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     from = st.customFrom,
                     to = st.customTo,
                 )
-                val outFile = File(context.cacheDir, fname)
-                outFile.writeText(csv, Charsets.UTF_8)
+                val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                File(dir, fname).writeText(csv, Charsets.UTF_8)
                 val share = Intent(Intent.ACTION_SEND).apply {
                     type = "text/csv"
                     putExtra(Intent.EXTRA_SUBJECT, fname)
@@ -491,15 +614,128 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun buildBackupJson(): String {
+        val root = JSONObject()
+        root.put("version", 1)
+        root.put("exported_at", System.currentTimeMillis() / 1000L)
+        root.put("router_host", _ui.value.routerHost)
+
+        val aliasesArr = JSONArray()
+        _ui.value.summary?.devices.orEmpty().forEach { d ->
+            if (d.alias.isNotEmpty() || d.icon.isNotEmpty()) {
+                aliasesArr.put(
+                    JSONObject()
+                        .put("mac", d.mac)
+                        .put("name", d.alias.ifEmpty { d.name })
+                        .put("icon", d.icon.ifEmpty { "device" })
+                )
+            }
+        }
+        root.put("aliases", aliasesArr)
+
+        val rulesArr = JSONArray()
+        _ui.value.rules?.blocks.orEmpty().forEach { r ->
+            rulesArr.put(
+                JSONObject()
+                    .put("macs", JSONArray(r.macs))
+                    .put("label", r.label)
+                    .put("network", r.network)
+                    .put("type", r.type)
+                    .put("enabled", r.enabled)
+                    .put("apps", JSONArray(r.apps))
+                    .put("domains", JSONArray(r.domains))
+                    .put("dl_kbps", r.dlKbps)
+                    .put("ul_kbps", r.ulKbps)
+                    .put("quota_period", r.quotaPeriod)
+                    .put("limit_mb", r.limitMb)
+                    .put("on_exceed", r.onExceed)
+                    .put("throttle_kbps", r.throttleKbps)
+                    .put("start_time", r.startTime)
+                    .put("end_time", r.endTime)
+            )
+        }
+        root.put("rules", rulesArr)
+        return root.toString(2)
+    }
+
+    fun restoreBackupJson(json: String) {
+        viewModelScope.launch {
+            try {
+                val root = JSONObject(json)
+                val host = _ui.value.routerHost
+                var restoredAliases = 0
+                var restoredRules = 0
+
+                root.optJSONArray("aliases")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val mac = o.optString("mac")
+                        val name = o.optString("name")
+                        val icon = o.optString("icon", "device")
+                        if (mac.isNotEmpty() && name.isNotEmpty()) {
+                            if (runCatching { NetGlassApi.renameDevice(host, mac, name, icon) }.getOrDefault(false)) {
+                                restoredAliases++
+                            }
+                        }
+                    }
+                }
+
+                root.optJSONArray("rules")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val macsArr = o.optJSONArray("macs") ?: continue
+                        val macs = (0 until macsArr.length()).mapNotNull { macsArr.optString(it).takeIf(String::isNotEmpty) }
+                        if (macs.isEmpty()) continue
+                        val p = mutableMapOf(
+                            "new_rule" to "1",
+                            "macs" to macs.joinToString(","),
+                            "label" to o.optString("label"),
+                            "network" to o.optString("network", "all"),
+                            "type" to o.optString("type", "internet"),
+                            "enabled" to if (o.optBoolean("enabled", true)) "1" else "0",
+                            "dl_kbps" to o.optInt("dl_kbps", 0).toString(),
+                            "ul_kbps" to o.optInt("ul_kbps", 0).toString(),
+                            "quota_period" to o.optString("quota_period", "day"),
+                            "limit_mb" to o.optInt("limit_mb", 0).toString(),
+                            "on_exceed" to o.optString("on_exceed", "block"),
+                            "throttle_kbps" to o.optInt("throttle_kbps", 512).toString(),
+                            "start_time" to o.optString("start_time", "23:00"),
+                            "end_time" to o.optString("end_time", "06:00"),
+                        )
+                        o.optJSONArray("apps")?.let { a ->
+                            p["apps"] = (0 until a.length()).mapNotNull { a.optString(it).takeIf(String::isNotEmpty) }.joinToString(",")
+                        }
+                        o.optJSONArray("domains")?.let { d ->
+                            p["domains"] = (0 until d.length()).mapNotNull { d.optString(it).takeIf(String::isNotEmpty) }.joinToString(",")
+                        }
+                        if (runCatching { NetGlassApi.saveRule(host, p) }.getOrDefault(false)) {
+                            restoredRules++
+                        }
+                    }
+                }
+
+                refreshAll()
+                showToast(tr("تمت الاستعادة: $restoredAliases أسماء، $restoredRules قواعد ✓", "Restored $restoredAliases aliases, $restoredRules rules ✓"))
+            } catch (e: Exception) {
+                showToast(tr("ملف النسخة الاحتياطية غير صالح", "Invalid backup file"))
+            }
+        }
+    }
+
     private fun restartPolling() {
         pollJob?.cancel()
+        tickCount = 0
         val sec = _ui.value.refreshSec
         if (sec <= 0) return
         pollJob = viewModelScope.launch {
             while (isActive) {
                 delay(sec * 1000L)
-                loadLive()
-                if (_ui.value.tab == MainTab.USAGE || _ui.value.tab == MainTab.NETWORKS) {
+                tickCount++
+                loadLive(includeFullList = _ui.value.tab == MainTab.LIVE)
+                val summaryEvery = maxOf(1, 9 / sec)
+                if (!isUserScrolling && tickCount % summaryEvery == 0 &&
+                    (_ui.value.tab == MainTab.USAGE || _ui.value.tab == MainTab.NETWORKS)
+                ) {
                     loadSummary()
                 }
             }

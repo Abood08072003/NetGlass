@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -51,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -58,13 +60,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
+import com.netglass.android.BuildConfig
 import com.netglass.android.R
 import com.netglass.android.data.NetGlassApi
 import com.netglass.android.ssh.RouterInstaller
+import com.netglass.android.ui.BiometricLockHelper
 import com.netglass.android.ui.MainUiState
 import com.netglass.android.ui.MainViewModel
 import com.netglass.android.ui.theme.AppThemeId
 import com.netglass.android.ui.theme.LocalNetGlassPalette
+import com.netglass.android.worker.AlertPollWorker
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -75,11 +81,36 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
     val ar = ui.lang == "ar"
     val cardShape = RoundedCornerShape(pal.cardRadiusDp.dp)
     var hostInput by remember(ui.routerHost) { mutableStateOf(ui.routerHost) }
+    var notifGranted by remember { mutableStateOf(AlertPollWorker.hasNotificationPermission(context)) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        notifGranted = AlertPollWorker.hasNotificationPermission(context)
         if (granted) vm.setAlertsEnabled(true)
+    }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { os ->
+                    os.write(vm.buildBackupJson().toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val content = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (!content.isNullOrEmpty()) vm.restoreBackupJson(content)
+        }
     }
 
     LazyColumn(
@@ -87,7 +118,7 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // 0. Adaptive Brand Card (shows live Dark B / Light C logo)
+        // 0. Clean Adaptive Brand Card (zero jargon!)
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                 Row(
@@ -100,11 +131,11 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
                         contentDescription = "NetGlass",
                         modifier = Modifier.size(50.dp).clip(RoundedCornerShape(14.dp)),
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(NetGlassApi.ltr("NetGlass v2.0.0"), color = pal.text, fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp)
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(NetGlassApi.ltr("NetGlass v${BuildConfig.VERSION_NAME}"), color = pal.text, fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp)
                         Text(
-                            if (ar) "أيقونة التطبيق تتبدّل تلقائياً بين الداكن (B) والفاتح (C) حسب المظهر عند الخروج من التطبيق."
-                            else "App icon automatically switches between Dark (B) and Light (C) to match your active theme.",
+                            if (ar) "مراقب الشبكة الذكي لراوترات OpenWrt · تتكيّف الأيقونة تلقائياً مع مظهر التطبيق."
+                            else "Smart OpenWrt network monitor · App icon adapts automatically with your theme.",
                             color = pal.textDim,
                             fontSize = 11.5.sp,
                         )
@@ -113,60 +144,53 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
             }
         }
 
-        // 1. Router Connection Card
+        // 1. In-App Updates (GitHub Releases)
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(if (ar) "الاتصال بالراوتر" else "Router Connection", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    OutlinedTextField(
-                        value = hostInput,
-                        onValueChange = { hostInput = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text(if (ar) "عنوان IP للراوتر" else "Router Host / IP") },
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (ar) "التحديثات (GitHub Releases)" else "App Updates", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(NetGlassApi.ltr("v${BuildConfig.VERSION_NAME}"), color = pal.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    val upd = ui.availableUpdate
+                    if (upd != null && upd.hasUpdate) {
+                        Text(
+                            if (ar) "إصدار جديد متوفر: ${upd.tag}" else "New version available: ${upd.tag}",
+                            color = pal.green,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        ui.updateProgress?.let { p ->
+                            LinearProgressIndicator(
+                                progress = { p },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                color = pal.accent,
+                                trackColor = pal.cardBorder,
+                            )
+                        }
                         Button(
-                            onClick = { vm.setRouterHost(hostInput) },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
-                        ) { Text(if (ar) "حفظ" else "Save") }
-                        OutlinedButton(onClick = { vm.testRouterConnection(hostInput) }, modifier = Modifier.weight(1f)) {
-                            Text(if (ar) "اختبار الاتصال" else "Test")
+                            enabled = ui.updateProgress == null,
+                            onClick = { vm.downloadAndInstallUpdate(context, upd) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.green, contentColor = Color.White),
+                        ) { Text(if (ar) "تحميل وتثبيت ${upd.tag}" else "Download & Install ${upd.tag}", fontWeight = FontWeight.Bold) }
+                    } else {
+                        OutlinedButton(
+                            enabled = !ui.checkingUpdate,
+                            onClick = { vm.checkForUpdates() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                if (ui.checkingUpdate) (if (ar) "جاري التحقق..." else "Checking...")
+                                else (if (ar) "التحقق من وجود تحديث" else "Check for Updates")
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 2. 1-Tap SSH Install / Update NetGlass Engine & Web UI on Router
-        item {
-            Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.accent.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (ar) "تثبيت / تحديث NetGlass على الراوتر (SSH)" else "Install / Update NetGlass on Router (SSH)",
-                        color = pal.text,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                    )
-                    Text(
-                        if (ar) "يثبّت أو يحدّث محرك NetGlass الخلفي وواجهة الويب مباشرة من GitHub على أي راوتر OpenWrt."
-                        else "Installs or updates the NetGlass engine and optional web UI directly from GitHub onto any OpenWrt router.",
-                        color = pal.textDim,
-                        fontSize = 12.sp,
-                    )
-                    Button(
-                        onClick = { vm.setShowInstaller(true) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
-                    ) {
-                        Text(if (ar) "تثبيت / تحديث محرك وواجهات NetGlass" else "Install / Update Engine & Web UI", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // 3. Appearance & Themes Switcher (Auto System default + all themes)
+        // 2. Appearance & Themes Switcher
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -205,34 +229,161 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
             }
         }
 
-        // 4. Android Notifications
+        // 3. Notifications & Permissions Audit Card
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(if (ar) "إشعارات أندرويد للتنبيهات" else "Android Alert Notifications", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text(if (ar) "فحص كل 15 دقيقة (حد استهلاك، جهاز جديد، جدول)" else "Polls every 15 min (quota, new device, schedule)", color = pal.textDim, fontSize = 11.5.sp)
+                        Text(if (ar) "الإشعارات والصلاحيات" else "Notifications & Permissions", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Surface(
+                            color = (if (notifGranted) pal.green else pal.danger).copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(99.dp),
+                        ) {
+                            Text(
+                                if (notifGranted) (if (ar) "مسموح ✓" else "Allowed ✓") else (if (ar) "مطلوب إذن" else "Required"),
+                                color = if (notifGranted) pal.green else pal.danger,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                            )
                         }
-                        Switch(
-                            checked = ui.alertsEnabled,
-                            onCheckedChange = { enable ->
-                                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    }
+
+                    if (!notifGranted) {
+                        Button(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 } else {
-                                    vm.setAlertsEnabled(enable)
+                                    val i = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                    }
+                                    runCatching { context.startActivity(i) }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.danger, contentColor = Color.White),
+                        ) { Text(if (ar) "منح صلاحية الإشعارات" else "Grant Notification Permission", fontWeight = FontWeight.Bold) }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (ar) "تنبيهات الأجهزة والحصة" else "Device & Quota Alerts", color = pal.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (ar) "مع زر «حظر فوري» مباشرة داخل الإشعار" else "With 1-tap Block Now action button", color = pal.textDim, fontSize = 11.sp)
+                        }
+                        Switch(checked = ui.alertsEnabled, onCheckedChange = { vm.setAlertsEnabled(it) })
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (ar) "إشعار السرعة المباشرة" else "Live Speed Notification", color = pal.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (ar) "عرض ↓ / ↑ بشكل دائم في شريط الإشعارات" else "Persistent download/upload speed bar", color = pal.textDim, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = ui.liveSpeedNotif,
+                            onCheckedChange = { enable ->
+                                if (enable && !AlertPollWorker.hasNotificationPermission(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    vm.setLiveSpeedNotif(enable)
                                 }
                             },
                         )
                     }
+
                     OutlinedButton(onClick = { vm.checkAlertsNow() }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (ar) "فحص التنبيهات وإرسال إشعار الآن" else "Check Alerts Now")
+                        Text(if (ar) "فحص وإرسال إشعار تجريبي" else "Test Notification Now")
                     }
                 }
             }
         }
 
-        // 5. Storage + Export CSV + Preferences + Hide Router MACs + LuCI
+        // 4. Security (Biometric Lock) & Backup/Restore
+        item {
+            Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (ar) "الأمان والنسخ الاحتياطي" else "Security & Backup", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (ar) "قفل التطبيق بالبصمة" else "Biometric App Lock", color = pal.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (ar) "حماية قواعد الحظر والسرعة عند الفتح" else "Protect rules & settings on launch", color = pal.textDim, fontSize = 11.sp)
+                        }
+                        Switch(
+                            checked = ui.biometricLock,
+                            onCheckedChange = { enable ->
+                                val act = context as? FragmentActivity
+                                if (enable && act != null && BiometricLockHelper.canAuthenticate(act)) {
+                                    BiometricLockHelper.authenticate(
+                                        act, ar,
+                                        onSuccess = { vm.setBiometricLock(true) },
+                                        onError = {},
+                                    )
+                                } else {
+                                    vm.setBiometricLock(enable)
+                                }
+                            },
+                        )
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { backupLauncher.launch("netglass-backup.json") },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (ar) "نسخ الإعدادات" else "Backup JSON", fontSize = 12.sp) }
+                        OutlinedButton(
+                            onClick = { restoreLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (ar) "استعادة نسخة" else "Restore JSON", fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+
+        // 5. Router Connection Card
+        item {
+            Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (ar) "الاتصال بالراوتر" else "Router Connection", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    OutlinedTextField(
+                        value = hostInput,
+                        onValueChange = { hostInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(if (ar) "عنوان IP للراوتر" else "Router Host / IP") },
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { vm.setRouterHost(hostInput) },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
+                        ) { Text(if (ar) "حفظ" else "Save") }
+                        OutlinedButton(onClick = { vm.testRouterConnection(hostInput) }, modifier = Modifier.weight(1f)) {
+                            Text(if (ar) "اختبار الاتصال" else "Test")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. 1-Tap SSH Install / Update NetGlass Engine on Router
+        item {
+            Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.accent.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (ar) "تثبيت / تحديث NetGlass على الراوتر (SSH)" else "Install / Update NetGlass on Router (SSH)",
+                        color = pal.text,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                    )
+                    Button(
+                        onClick = { vm.setShowInstaller(true) },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
+                    ) { Text(if (ar) "تثبيت / تحديث محرك وواجهات NetGlass" else "Install / Update Engine & Web UI", fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+
+        // 7. Storage + CSV + Preferences + Hide Router MACs + LuCI
         item {
             val st = ui.summary?.storage
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
@@ -255,12 +406,11 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
                         Button(
                             onClick = { vm.flushStorage() },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.buttonColors(containerColor = pal.dlColor, contentColor = androidx.compose.ui.graphics.Color.White),
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.dlColor, contentColor = Color.White),
                         ) { Text(if (ar) "حفظ السجل الآن" else "Flush Now") }
-                        OutlinedButton(
-                            onClick = { vm.exportCsv(context) },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (ar) "تصدير CSV" else "Export CSV") }
+                        OutlinedButton(onClick = { vm.exportCsv(context) }, modifier = Modifier.weight(1f)) {
+                            Text(if (ar) "تصدير CSV" else "Export CSV")
+                        }
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -279,10 +429,9 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
                     }
 
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { vm.setLang(if (ar) "en" else "ar") },
-                            modifier = Modifier.weight(1f),
-                        ) { Text(if (ar) "English" else "العربية") }
+                        OutlinedButton(onClick = { vm.setLang(if (ar) "en" else "ar") }, modifier = Modifier.weight(1f)) {
+                            Text(if (ar) "English" else "العربية")
+                        }
                         OutlinedButton(
                             onClick = {
                                 val url = "http://${ui.routerHost}/cgi-bin/luci"

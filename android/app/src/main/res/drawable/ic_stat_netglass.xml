@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Top Wi-Fi arcs -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4.5,8.5 C8.5,4.5 15.5,4.5 19.5,8.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.9" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M7.5,11.5 C10,9 14,9 16.5,11.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.9" />
+    <!-- Center node -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,13.6 m-1.4,0 a1.4,1.4 0 1,0 2.8,0 a1.4,1.4 0 1,0 -2.8,0" />
+    <!-- Data wave -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M2.5,18.2 C5.2,18.2 6.2,15 8.5,15 C10.3,15 10.8,19.4 12.2,19.4 C13.6,19.4 14.3,15.6 16,15.6 C17.7,15.6 18.6,18.2 21.5,18.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8" />
+</vector>

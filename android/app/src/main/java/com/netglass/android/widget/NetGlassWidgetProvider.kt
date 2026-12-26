@@ -58,7 +58,7 @@ class NetGlassWidgetProvider : AppWidgetProvider() {
 
         val sysNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val isLight = when (prefs.themeId) {
-            "daylight" -> true
+            "daylight", "glass_daylight" -> true
             "auto_system", "material_you" -> !sysNight
             else -> false
         }

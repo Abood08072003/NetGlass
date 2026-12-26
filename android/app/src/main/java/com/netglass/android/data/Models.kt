@@ -1,5 +1,8 @@
 package com.netglass.android.data
 
+import androidx.compose.runtime.Immutable
+
+@Immutable
 data class Totals(
     val rx: Long = 0,
     val tx: Long = 0,
@@ -8,6 +11,7 @@ data class Totals(
     val byNet: Map<String, Long> = emptyMap(),
 )
 
+@Immutable
 data class TimelinePoint(
     val key: String,
     val label: String,
@@ -15,6 +19,7 @@ data class TimelinePoint(
     val tx: Long,
 )
 
+@Immutable
 data class DeviceBlockBadge(
     val id: String,
     val network: String,
@@ -32,6 +37,7 @@ data class DeviceBlockBadge(
     val endTime: String,
 )
 
+@Immutable
 data class DeviceItem(
     val mac: String,
     val macs: List<String>,
@@ -59,6 +65,7 @@ data class DeviceItem(
     val blocks: List<DeviceBlockBadge> = emptyList(),
 )
 
+@Immutable
 data class SsidUsageItem(
     val ssid: String,
     val net: String,
@@ -68,6 +75,7 @@ data class SsidUsageItem(
     val total: Long,
 )
 
+@Immutable
 data class NetworkUsageItem(
     val net: String,
     val label: String,
@@ -76,6 +84,7 @@ data class NetworkUsageItem(
     val total: Long,
 )
 
+@Immutable
 data class ProtocolUsageItem(
     val name: String,
     val rx: Long,
@@ -83,6 +92,7 @@ data class ProtocolUsageItem(
     val total: Long,
 )
 
+@Immutable
 data class MacDetailItem(
     val mac: String,
     val random: Boolean,
@@ -91,6 +101,7 @@ data class MacDetailItem(
     val hostname: String,
 )
 
+@Immutable
 data class DeviceDetailResponse(
     val device: DeviceItem,
     val macsDetail: List<MacDetailItem>,
@@ -106,6 +117,7 @@ data class DeviceDetailResponse(
     val hasString: Boolean,
 )
 
+@Immutable
 data class SsidInfo(
     val ssid: String,
     val band: String,
@@ -120,6 +132,7 @@ data class SsidInfo(
     val liveUlBps: Long,
 )
 
+@Immutable
 data class LanInfo(
     val name: String,
     val label: String,
@@ -133,6 +146,7 @@ data class LanInfo(
     val ssids: List<String>,
 )
 
+@Immutable
 data class WanInfo(
     val name: String,
     val device: String,
@@ -143,6 +157,7 @@ data class WanInfo(
     val txBps: Long,
 )
 
+@Immutable
 data class StorageInfo(
     val type: String,
     val mount: String,
@@ -153,6 +168,7 @@ data class StorageInfo(
     val usePct: Int,
 )
 
+@Immutable
 data class SummaryResponse(
     val period: String,
     val date: String,
@@ -173,12 +189,14 @@ data class SummaryResponse(
     val unreadAlerts: Int,
 )
 
+@Immutable
 data class SpeedPoint(
     val ts: Long,
     val rxBps: Long,
     val txBps: Long,
 )
 
+@Immutable
 data class LiveClient(
     val mac: String,
     val name: String,
@@ -193,6 +211,7 @@ data class LiveClient(
     val liveTxBps: Long,
 )
 
+@Immutable
 data class LiveResponse(
     val ts: Long,
     val wanRxBps: Long,
@@ -201,6 +220,7 @@ data class LiveResponse(
     val onlineClients: List<LiveClient>,
 )
 
+@Immutable
 data class ControlRule(
     val id: String,
     val label: String,
@@ -220,6 +240,7 @@ data class ControlRule(
     val endTime: String,
 )
 
+@Immutable
 data class DynamicRuleState(
     val type: String,
     val usedBytes: Long,
@@ -229,18 +250,21 @@ data class DynamicRuleState(
     val enforced: Boolean,
 )
 
+@Immutable
 data class AvailNet(
     val name: String,
     val label: String,
     val shortLabel: String,
 )
 
+@Immutable
 data class AppCatalogItem(
     val id: String,
     val ar: String,
     val en: String,
 )
 
+@Immutable
 data class RulesResponse(
     val blocks: List<ControlRule>,
     val dynamicState: Map<String, DynamicRuleState>,
@@ -249,6 +273,7 @@ data class RulesResponse(
     val appCatalog: List<AppCatalogItem>,
 )
 
+@Immutable
 data class AlertItem(
     val id: String,
     val type: String,
@@ -265,7 +290,16 @@ data class AlertItem(
     val read: Boolean,
 )
 
+@Immutable
 data class AlertsResponse(
     val alerts: List<AlertItem>,
     val unread: Int,
+)
+
+@Immutable
+data class LiveSpeedState(
+    val dlBps: Long = 0L,
+    val ulBps: Long = 0L,
+    val onlineCount: Int = 0,
+    val connected: Boolean = true,
 )
