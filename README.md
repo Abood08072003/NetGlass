@@ -50,3 +50,12 @@ If you edited files directly on the router and want to sync them back to this re
 ```bash
 bash pull.sh 192.168.1.1
 ```
+
+## Native Android App (`android/`)
+A native **Kotlin + Jetpack Compose (Material 3)** Android companion app lives in `android/` featuring:
+- All 5 tabs (`Usage`, `Control`, `Networks`, `Live`, `Settings`) with native Compose Canvas charts.
+- Multi-device **Add Control Rule** sheet (Internet, Apps/Domains, Speed Limit, Quota, Time Schedule).
+- **8 themes** (Aurora, Obsidian OLED, Cyber Telemetry, Daylight, Sunset Velvet, Emerald Bento + **Material You Dark/Light**).
+- Background **WorkManager** alert notifications & **Home Screen Widget** (`↓`/`↑` live speeds & today's total).
+- 1-tap **SSH Install / Update NetGlass Engine & Web UI** directly from GitHub onto any OpenWrt router.
+- Automated APK builds via **GitHub Actions** (`.github/workflows/build-android.yml`).
