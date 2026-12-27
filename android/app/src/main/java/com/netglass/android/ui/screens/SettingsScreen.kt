@@ -391,7 +391,8 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
                     Text(if (ar) "التخزين والتفضيلات" else "Storage & Preferences", color = pal.text, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     if (st != null) {
                         Text(
-                            NetGlassApi.ltr("${st.type.uppercase()} • ${NetGlassApi.fmtBytesCompact(st.availKb * 1024)} (${st.usePct}%)") + " ${if (ar) "متاح" else "free"}",
+                            if (ar) "${st.type.uppercase()} • متاح ${NetGlassApi.fmtBytesCompact(st.availKb * 1024)} (مستخدم ${st.usePct}%)"
+                            else NetGlassApi.ltr("${st.type.uppercase()} • ${NetGlassApi.fmtBytesCompact(st.availKb * 1024)} free (${st.usePct}% used)"),
                             color = pal.textDim,
                             fontSize = 12.sp,
                         )

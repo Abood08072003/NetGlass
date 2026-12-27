@@ -178,12 +178,18 @@ fun DeviceDetailSheet(
                         }
                     }
                     Text(
-                        NetGlassApi.ltr("${device.ips.firstOrNull().orEmpty().ifEmpty { "—" }}  •  ${device.mac.uppercase()}"),
+                        NetGlassApi.ltr(device.ips.firstOrNull().orEmpty().ifEmpty { "—" }),
                         color = pal.textDim,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        NetGlassApi.ltr(device.mac.uppercase()),
+                        color = pal.textDim.copy(alpha = 0.85f),
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
                     )
                 }
                 if (device.online) {

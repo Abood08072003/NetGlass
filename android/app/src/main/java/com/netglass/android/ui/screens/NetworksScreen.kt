@@ -59,38 +59,18 @@ fun NetworksScreen(ui: MainUiState, vm: MainViewModel) {
     ) {
         // WAN Uplinks + Live Ping Monitor at the top for immediate visibility
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    if (ar) "خطوط الإنترنت والبينغ (WAN Ping)" else "WAN Uplinks & Ping",
-                    color = pal.text,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    listOf("8.8.8.8", "1.1.1.1", "9.9.9.9").forEach { tgt ->
-                        val sel = ui.wanPingTarget == tgt
-                        Surface(
-                            color = if (sel) pal.accent.copy(alpha = 0.18f) else pal.card,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (sel) pal.accent else pal.cardBorder),
-                            modifier = Modifier.clickable { vm.setWanPingTarget(tgt) },
-                        ) {
-                            Text(
-                                NetGlassApi.ltr(tgt),
-                                color = if (sel) pal.accent else pal.textDim,
-                                fontSize = 10.sp,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        if (ar) "خطوط الإنترنت والبينغ (WAN Ping)" else "WAN Uplinks & Ping",
+                        color = pal.text,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                    )
                     IconButton(
                         onClick = { vm.loadWanPing(force = true) },
                         modifier = Modifier.size(30.dp),
@@ -102,10 +82,55 @@ fun NetworksScreen(ui: MainUiState, vm: MainViewModel) {
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        if (ar) "خادم الفحص:" else "Target:",
+                        color = pal.textDim,
+                        fontSize = 11.5.sp,
+                    )
+                    listOf("8.8.8.8", "1.1.1.1", "9.9.9.9").forEach { tgt ->
+                        val sel = ui.wanPingTarget == tgt
+                        Surface(
+                            color = if (sel) pal.accent.copy(alpha = 0.18f) else pal.card,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (sel) pal.accent else pal.cardBorder),
+                            modifier = Modifier.clickable { vm.setWanPingTarget(tgt) },
+                        ) {
+                            Text(
+                                NetGlassApi.ltr(tgt),
+                                color = if (sel) pal.accent else pal.textDim,
+                                fontSize = 11.sp,
+                                fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        items(s?.wans.orEmpty(), key = { "wan_${it.name}" }) { wn ->
+        val displayWans = if (ui.wanPings.isNotEmpty()) {
+            ui.wanPings.map { wp ->
+                val base = s?.wans?.find { it.name == wp.name }
+                com.netglass.android.data.WanInfo(
+                    name = wp.name,
+                    device = wp.device.ifEmpty { base?.device.orEmpty() },
+                    proto = wp.proto.ifEmpty { base?.proto.orEmpty() },
+                    ip = wp.ip.ifEmpty { base?.ip.orEmpty() },
+                    up = wp.up,
+                    rxBps = base?.rxBps ?: 0L,
+                    txBps = base?.txBps ?: 0L,
+                )
+            }
+        } else {
+            s?.wans.orEmpty()
+        }
+
+        items(displayWans, key = { "wan_${it.name}" }) { wn ->
             val ping = pingByWan[wn.name]
             val pColor = pingQualityColor(ping, wn.up, pal)
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {

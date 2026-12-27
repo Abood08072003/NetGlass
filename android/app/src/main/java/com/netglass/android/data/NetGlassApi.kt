@@ -315,20 +315,34 @@ object NetGlassApi {
         }
 
         val wans = mutableListOf<WanInfo>()
-        netsObj?.optJSONArray("wans")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                wans.add(
-                    WanInfo(
-                        name = o.optString("name"),
-                        device = o.optString("device"),
-                        proto = o.optString("proto"),
-                        ip = o.optString("ip"),
-                        up = o.optBoolean("up", false),
-                        rxBps = o.optLong("rx_bps", 0L),
-                        txBps = o.optLong("tx_bps", 0L),
-                    )
+        fun addWanObj(key: String, o: JSONObject) {
+            val nm = o.optString("name").ifEmpty { key }
+            wans.add(
+                WanInfo(
+                    name = nm,
+                    device = o.optString("device"),
+                    proto = o.optString("proto"),
+                    ip = o.optString("ip"),
+                    up = o.optBoolean("up", true),
+                    rxBps = o.optLong("rx_bps", 0L),
+                    txBps = o.optLong("tx_bps", 0L),
                 )
+            )
+        }
+        val wansArr = netsObj?.optJSONArray("wans")
+        val wansObj = netsObj?.optJSONObject("wans")
+        if (wansArr != null) {
+            for (i in 0 until wansArr.length()) {
+                val o = wansArr.optJSONObject(i) ?: continue
+                addWanObj("wan$i", o)
+            }
+        } else if (wansObj != null) {
+            val keys = mutableListOf<String>()
+            wansObj.keys().forEach { keys.add(it) }
+            keys.sort()
+            keys.forEach { k ->
+                val o = wansObj.optJSONObject(k)
+                if (o != null) addWanObj(k, o)
             }
         }
 
