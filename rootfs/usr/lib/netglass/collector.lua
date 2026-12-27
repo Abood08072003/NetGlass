@@ -41,6 +41,17 @@ local function list_files(dir, pattern)
     return res
 end
 
+-- Validate gzip file (non-empty and starts with 0x1f 0x8b magic) so a 0-byte/corrupt backup never breaks nlbwmon
+local function is_valid_gzip(path)
+    local st = fs.stat(path)
+    if not st or not st.size or st.size < 20 then return false end
+    local f = io.open(path, "rb")
+    if not f then return false end
+    local hdr = f:read(2)
+    f:close()
+    return hdr == "\31\139"
+end
+
 -- Restore recent persisted data into /tmp/netglass on boot
 local function restore_from_persistent()
     data_dir, storage_type, storage_mount = C.ensure_dirs()
@@ -63,16 +74,32 @@ local function restore_from_persistent()
         copy_file(data_dir .. "/alerts.json", C.ALERTS_FILE)
     end
 
+    -- Purge any 0-byte or corrupt nlbwmon DB files before checking/restoring
+    for _, fname in ipairs(list_files("/var/lib/nlbwmon", "%.db%.gz$")) do
+        if not is_valid_gzip("/var/lib/nlbwmon/" .. fname) then
+            fs.unlink("/var/lib/nlbwmon/" .. fname)
+        end
+    end
+
     -- Restore nlbwmon database if /var/lib/nlbwmon is empty (e.g., after reboot/power cut)
     local existing_nlbw = list_files("/var/lib/nlbwmon", "%.db%.gz$")
     if #existing_nlbw == 0 then
         local backups = list_files(data_dir .. "/nlbw_backup", "%.db%.gz$")
+        local restored = 0
         if #backups > 0 then
             fs.mkdirr("/var/lib/nlbwmon")
             for _, fname in ipairs(backups) do
-                copy_file(data_dir .. "/nlbw_backup/" .. fname, "/var/lib/nlbwmon/" .. fname)
+                local src = data_dir .. "/nlbw_backup/" .. fname
+                if is_valid_gzip(src) then
+                    copy_file(src, "/var/lib/nlbwmon/" .. fname)
+                    restored = restored + 1
+                else
+                    fs.unlink(src)
+                end
             end
-            os.execute("/etc/init.d/nlbwmon restart >/dev/null 2>&1")
+            if restored > 0 then
+                os.execute("/etc/init.d/nlbwmon restart >/dev/null 2>&1")
+            end
         end
     end
 end
@@ -195,7 +222,10 @@ local function flush_to_persistent(dirty_days)
     -- Backup nlbwmon compressed monthly DB (~3 KB) so monthly data survives reboots
     os.execute("nlbw -c commit >/dev/null 2>&1")
     for _, fname in ipairs(list_files("/var/lib/nlbwmon", "%.db%.gz$")) do
-        copy_file("/var/lib/nlbwmon/" .. fname, data_dir .. "/nlbw_backup/" .. fname)
+        local src = "/var/lib/nlbwmon/" .. fname
+        if is_valid_gzip(src) then
+            copy_file(src, data_dir .. "/nlbw_backup/" .. fname)
+        end
     end
 end
 
