@@ -1,0 +1,31 @@
+[build]
+  command = ""
+  publish = "public"
+  functions = "functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/health"
+  to = "/.netlify/functions/netglass"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/sync"
+  to = "/.netlify/functions/netglass"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/cgi-bin/netglass"
+  to = "/.netlify/functions/netglass"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/netglass"
+  to = "/.netlify/functions/netglass"
+  status = 200
+  force = true

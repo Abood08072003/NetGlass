@@ -34,6 +34,7 @@ NetGlass/
 │       ├── cgi-bin/netglass           # Hardened Lua CGI JSON API (+ optional auth)
 │       └── netglass/                  # Zero-dependency PWA Web UI (HTML/CSS/JS)
 ├── android/                           # Native Kotlin + Jetpack Compose (Material 3) app
+├── netlify/                           # Zero-config Netlify Blobs relay (works everywhere)
 ├── cloudflare/                        # Self-hosted Cloudflare Worker + KV relay template
 ├── deploy.sh                          # Deploy rootfs/ to any OpenWrt router over SSH
 └── pull.sh                            # Pull live files from router back into repo
@@ -74,10 +75,9 @@ chmod 600 /etc/netglass/auth.token
 ```
 Enter the same token in the Web UI (Settings → API Token) and Android app (Settings → Remote Access & Security).
 
-### 4. Optional Remote Access via Cloudflare
-See [`cloudflare/README.md`](cloudflare/README.md) for both deployment options:
-1. **Cloudflare Tunnel (`cloudflared`)** — full live control & read/write access (recommended for routers with ≥32 MB flash or a local Linux/Pi/OpenWrt host).
-2. **Cloudflare Worker + KV Relay (`cloudflare/` + `cloud-sync.lua`)** — zero-daemon telemetry relay for 16 MB NOR-flash routers.
+### 4. Optional Remote Access (Netlify or Cloudflare)
+- **Netlify Relay ([`netlify/README.md`](netlify/README.md)) — Easiest (`$0`, Zero KV Setup):** Uses built-in **Netlify Blobs** with zero database/KV bindings, deploys in 3 clicks from GitHub, and works even on ISPs that block `*.workers.dev`.
+- **Cloudflare ([`cloudflare/README.md`](cloudflare/README.md)):** Choose **Cloudflare Tunnel (`cloudflared`)** for 1s live control on 64MB+ routers/LAN hosts, or **Cloudflare Worker + KV Relay** for 16MB NOR-flash routers.
 
 ---
 
