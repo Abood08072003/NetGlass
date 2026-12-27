@@ -2,17 +2,16 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "netglass-cloud-relay",
   "main": "src/index.ts",
-  "compatibility_date": "2026-12-27",
+  "compatibility_date": "2026-01-01",
   "observability": {
     "enabled": true,
     "traces": {
       "enabled": true
     }
-  },
-  "kv_namespaces": [
-    {
-      "binding": "NETGLASS_KV",
-      "id": "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
-    }
-  ]
+  }
+  // Bind your KV namespace as `NETGLASS_KV` in Cloudflare Dashboard -> Settings -> Bindings
+  // (or uncomment below when deploying via Wrangler CLI):
+  // "kv_namespaces": [
+  //   { "binding": "NETGLASS_KV", "id": "<YOUR_KV_NAMESPACE_ID>" }
+  // ]
 }

@@ -8,8 +8,8 @@
  */
 
 export interface Env {
-  NETGLASS_KV: KVNamespace;
-  NETGLASS_SECRET: string;
+  NETGLASS_KV?: KVNamespace;
+  NETGLASS_SECRET?: string;
 }
 
 interface QueuedCommand {
@@ -74,11 +74,23 @@ export default {
     const url = new URL(request.url);
 
     if (url.pathname === "/health") {
-      return json({ ok: true, service: "netglass-cloud-relay" });
+      return json({
+        ok: true,
+        service: "netglass-cloud-relay",
+        kv_bound: Boolean(env.NETGLASS_KV),
+        secret_set: Boolean(env.NETGLASS_SECRET && env.NETGLASS_SECRET.length >= 8),
+      });
     }
 
-    if (!(await verifySecret(request, env.NETGLASS_SECRET))) {
+    if (!(await verifySecret(request, env.NETGLASS_SECRET || ""))) {
       return json({ error: "unauthorized", auth_required: true }, 401);
+    }
+
+    if (!env.NETGLASS_KV) {
+      return json(
+        { error: "kv_not_bound", hint: "Bind a KV namespace named NETGLASS_KV in Cloudflare Settings -> Bindings" },
+        503,
+      );
     }
 
     // 1. Router heartbeat: push latest state + return pending remote commands
