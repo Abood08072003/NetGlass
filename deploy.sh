@@ -30,6 +30,7 @@ echo "==> Deploying NetGlass to ${ROUTER_USER}@${ROUTER_HOST} ..."
     chown -R root:root /usr/lib/netglass /www/netglass /www/cgi-bin/netglass /etc/init.d/netglass
     chmod 755 /www/cgi-bin/netglass /usr/lib/netglass/collector.lua /usr/lib/netglass/firewall.lua /usr/lib/netglass/fw4-hook.sh /etc/init.d/netglass /usr/lib/netglass /www/netglass
     chmod 644 /usr/lib/netglass/common.lua /www/netglass/*
+    sync
     if command -v fw4 >/dev/null 2>&1; then
       if [ "$(uci -q get firewall.netglass)" != "include" ]; then
         uci set firewall.netglass=include

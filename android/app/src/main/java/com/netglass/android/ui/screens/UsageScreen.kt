@@ -60,6 +60,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -299,47 +301,70 @@ fun UsageScreen(ui: MainUiState, vm: MainViewModel) {
                 }
             }
 
-            // Row 4: Summary Strip (Exact Image 3 layout: outline tray icons + Donut Ring + Network cards with icons!)
+            // Row 4: Compact Summary Strip (tight lineHeight, zero wasted padding)
             item(key = "summary", contentType = "summary") {
                 val rx = summary?.totals?.rx ?: 0L
                 val tx = summary?.totals?.tx ?: 0L
                 val byNet = summary?.totals?.byNet.orEmpty()
                 val lans = summary?.lans.orEmpty()
+                val noPad = PlatformTextStyle(includeFontPadding = false)
 
                 Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        // Right Column (RTL): Download stacked above Upload with clean OUTLINE tray icons (NO heavy boxes!)
+                        // Right Column (RTL): Download stacked above Upload with tight typography
                         Column(
-                            modifier = Modifier.weight(1.02f),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.weight(0.96f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, tint = pal.dlColor, modifier = Modifier.size(22.dp))
-                                Column {
-                                    Text(NetGlassApi.fmtBytesCompact(rx), color = pal.text, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                    Text(if (ar) "تحميل" else "Download", color = pal.textDim, fontSize = 11.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, tint = pal.dlColor, modifier = Modifier.size(19.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        NetGlassApi.fmtBytesCompact(rx),
+                                        color = pal.text,
+                                        style = TextStyle(fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.ExtraBold, platformStyle = noPad),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                    Text(
+                                        if (ar) "تحميل" else "Download",
+                                        color = pal.textDim,
+                                        style = TextStyle(fontSize = 10.5.sp, lineHeight = 13.sp, platformStyle = noPad),
+                                        maxLines = 1,
+                                    )
                                 }
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Rounded.Upload, contentDescription = null, tint = pal.ulColor, modifier = Modifier.size(22.dp))
-                                Column {
-                                    Text(NetGlassApi.fmtBytesCompact(tx), color = pal.text, fontSize = 13.5.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
-                                    Text(if (ar) "رفع" else "Upload", color = pal.textDim, fontSize = 11.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(Icons.Rounded.Upload, contentDescription = null, tint = pal.ulColor, modifier = Modifier.size(19.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        NetGlassApi.fmtBytesCompact(tx),
+                                        color = pal.text,
+                                        style = TextStyle(fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.ExtraBold, platformStyle = noPad),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                    Text(
+                                        if (ar) "رفع" else "Upload",
+                                        color = pal.textDim,
+                                        style = TextStyle(fontSize = 10.5.sp, lineHeight = 13.sp, platformStyle = noPad),
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
 
-                        // Center Column: Donut Ring (glows ONLY on Glass Aurora / Glass Daylight!)
-                        UsageDonutRing(rx = rx, tx = tx, ar = ar, sizeDp = 112.dp)
+                        // Center Column: Compact Donut Ring (glows ONLY on Glass Aurora / Glass Daylight!)
+                        UsageDonutRing(rx = rx, tx = tx, ar = ar, sizeDp = 94.dp)
 
-                        // Left Column (RTL): Network split pills with icon boxes
+                        // Left Column (RTL): Compact Network split pills
                         Column(
-                            modifier = Modifier.weight(1.12f),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.weight(1.08f),
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             val netEntries = if (lans.isNotEmpty()) {
                                 lans.take(3).map { ln ->
@@ -353,25 +378,40 @@ fun UsageScreen(ui: MainUiState, vm: MainViewModel) {
                                 val isActive = ui.netFilter == filterKey
                                 Surface(
                                     color = if (isActive) pal.accent.copy(alpha = 0.16f) else pal.elev,
-                                    shape = RoundedCornerShape(11.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, if (isActive) pal.accent else pal.cardBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable { vm.setNetFilter(if (isActive) "all" else filterKey) },
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(label, color = if (isActive) pal.accent else pal.textDim, fontSize = 10.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(NetGlassApi.fmtBytesCompact(bytes), color = pal.text, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                                        ) {
+                                            Text(
+                                                label,
+                                                color = if (isActive) pal.accent else pal.textDim,
+                                                style = TextStyle(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium, platformStyle = noPad),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                NetGlassApi.fmtBytesCompact(bytes),
+                                                color = pal.text,
+                                                style = TextStyle(fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.ExtraBold, platformStyle = noPad),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                                                .size(24.dp)
+                                                .clip(RoundedCornerShape(7.dp))
                                                 .background(pal.cardBorder.copy(alpha = 0.35f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -379,7 +419,7 @@ fun UsageScreen(ui: MainUiState, vm: MainViewModel) {
                                                 if (idx == 0) Icons.Rounded.Devices else Icons.Rounded.Smartphone,
                                                 contentDescription = null,
                                                 tint = if (isActive) pal.accent else pal.textDim,
-                                                modifier = Modifier.size(16.dp),
+                                                modifier = Modifier.size(14.dp),
                                             )
                                         }
                                     }

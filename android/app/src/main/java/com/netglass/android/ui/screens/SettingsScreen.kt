@@ -449,6 +449,7 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
         RouterInstallerSheet(
             defaultHost = ui.routerHost,
             ar = ar,
+            vm = vm,
             onDismiss = { vm.setShowInstaller(false) },
             onInstalled = { vm.refreshAll() },
         )
@@ -460,6 +461,7 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
 private fun RouterInstallerSheet(
     defaultHost: String,
     ar: Boolean,
+    vm: MainViewModel,
     onDismiss: () -> Unit,
     onInstalled: () -> Unit,
 ) {
@@ -471,6 +473,7 @@ private fun RouterInstallerSheet(
     var password by remember { mutableStateOf("") }
     var privKey by remember { mutableStateOf("") }
     var includeWeb by remember { mutableStateOf(true) }
+    var installPackages by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     val logs = remember { mutableStateListOf<String>() }
 
@@ -494,6 +497,24 @@ private fun RouterInstallerSheet(
                 fontSize = 16.sp,
                 color = pal.text,
             )
+
+            // Flash safety warning banner
+            Surface(
+                color = pal.warn.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, pal.warn.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    if (ar) "⚠️ لا تُعد تشغيل الراوتر أو تفصل الكهرباء أثناء التثبيت حتى تظهر رسالة النجاح وتتم مزامنة الفلاش (sync)."
+                    else "⚠️ Do not reboot or unplug the router until installation finishes and flash sync completes.",
+                    color = pal.warn,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                )
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 OutlinedTextField(value = host, onValueChange = { host = it }, modifier = Modifier.weight(2f), label = { Text("Host") }, singleLine = true)
                 OutlinedTextField(value = port, onValueChange = { port = it }, modifier = Modifier.weight(1f), label = { Text("Port") }, singleLine = true)
@@ -512,31 +533,70 @@ private fun RouterInstallerSheet(
             OutlinedTextField(
                 value = privKey,
                 onValueChange = { privKey = it },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp, max = 110.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp, max = 100.dp),
                 label = { Text(if (ar) "أو مفتاح SSH خاص (اختياري)" else "Or SSH Private Key (optional)") },
             )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(if (ar) "تثبيت المحرك + واجهة الويب" else "Install Engine + Web UI", color = pal.text, fontSize = 13.sp)
-                Switch(checked = includeWeb, onCheckedChange = { includeWeb = it })
+            // Safe Update vs Full Install toggle
+            Surface(
+                color = pal.card,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, pal.cardBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (ar) "تثبيت الحزم الناقصة (لأول مرة فقط)" else "Install Missing Packages (First Time)",
+                                color = pal.text,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (installPackages) {
+                                    if (ar) "يفحص apk/opkg ويثبّت الحزم الناقصة فقط ثم ينفّذ sync"
+                                    else "Checks apk/opkg, installs missing packages only, then syncs"
+                                } else {
+                                    if (ar) "آمن وسريع: يحدّث ملفات NetGlass فقط (~100 KB) دون لمس حزم النظام"
+                                    else "Safe & fast: updates NetGlass files only (~100 KB), zero apk writes"
+                                },
+                                color = if (installPackages) pal.warn else pal.green,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Switch(checked = installPackages, onCheckedChange = { installPackages = it }, enabled = !running)
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (ar) "تضمين واجهة الويب (/www/netglass)" else "Include Web UI (/www/netglass)", color = pal.text, fontSize = 13.sp)
+                        Switch(checked = includeWeb, onCheckedChange = { includeWeb = it }, enabled = !running)
+                    }
+                }
             }
 
             Button(
                 enabled = !running,
                 onClick = {
                     running = true
+                    vm.isInstallerRunning = true
                     logs.clear()
                     scope.launch {
-                        val ok = RouterInstaller.installOrUpdate(
-                            host = host,
-                            port = port.toIntOrNull() ?: 22,
-                            user = user,
-                            password = password,
-                            privateKeyPem = privKey,
-                            includeWebUi = includeWeb,
-                            onLog = { line -> logs.add(line) },
-                        )
-                        running = false
+                        val ok = try {
+                            RouterInstaller.installOrUpdate(
+                                host = host,
+                                port = port.toIntOrNull() ?: 22,
+                                user = user,
+                                password = password,
+                                privateKeyPem = privKey,
+                                includeWebUi = includeWeb,
+                                installPackages = installPackages,
+                                onLog = { line -> logs.add(line) },
+                            )
+                        } finally {
+                            vm.isInstallerRunning = false
+                            running = false
+                        }
                         if (ok) onInstalled()
                     }
                 },
@@ -544,8 +604,9 @@ private fun RouterInstallerSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
             ) {
                 Text(
-                    if (running) (if (ar) "جاري التثبيت..." else "Installing...")
-                    else (if (ar) "بدء التثبيت / التحديث" else "Start Install / Update"),
+                    if (running) (if (ar) "جاري التنفيذ (لا تغلق)..." else "Running (do not close)...")
+                    else if (installPackages) (if (ar) "بدء التثبيت الكامل (مع الحزم)" else "Start Full Install")
+                    else (if (ar) "تحديث ملفات NetGlass فقط (آمن)" else "Update NetGlass Files Only (Safe)"),
                     fontWeight = FontWeight.Bold,
                 )
             }

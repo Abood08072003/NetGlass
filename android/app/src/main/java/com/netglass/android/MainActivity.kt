@@ -422,8 +422,8 @@ private fun NetGlassApp(vm: MainViewModel) {
                 when (tabs[page]) {
                     MainTab.USAGE -> UsageScreen(ui, vm)
                     MainTab.RULES -> RulesScreen(ui, vm)
-                    MainTab.NETWORKS -> NetworksScreen(ui)
-                    MainTab.LIVE -> LiveScreen(ui)
+                    MainTab.NETWORKS -> NetworksScreen(ui, vm)
+                    MainTab.LIVE -> LiveScreen(ui, vm)
                     MainTab.SETTINGS -> SettingsScreen(ui, vm)
                 }
             }

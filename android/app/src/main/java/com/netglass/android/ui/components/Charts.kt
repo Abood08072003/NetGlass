@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -233,8 +235,8 @@ fun UsageDonutRing(
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(modifier = Modifier.size(sizeDp), contentAlignment = Alignment.Center) {
-            Canvas(modifier = Modifier.fillMaxSize().padding(if (pal.useGlowStyle) 8.dp else 5.dp)) {
-                val strokeW = 9.5.dp.toPx()
+            Canvas(modifier = Modifier.fillMaxSize().padding(if (pal.useGlowStyle) 6.dp else 4.dp)) {
+                val strokeW = 8.dp.toPx()
                 if (pal.useGlowStyle) {
                     // Subtle outer concentric halo arcs (only in Glass Aurora / Glass Daylight!)
                     val haloInset = -5.dp.toPx()
@@ -321,20 +323,22 @@ fun UsageDonutRing(
                     }
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            val noPad = PlatformTextStyle(includeFontPadding = false)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     totalText,
                     color = pal.text,
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    style = TextStyle(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.ExtraBold, platformStyle = noPad),
                     maxLines = 1,
                     softWrap = false,
                 )
                 Text(
                     if (ar) "إجمالي الاستهلاك" else "Total Usage",
                     color = pal.textDim,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontSize = 8.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.Medium, platformStyle = noPad),
                     maxLines = 1,
                     softWrap = false,
                 )

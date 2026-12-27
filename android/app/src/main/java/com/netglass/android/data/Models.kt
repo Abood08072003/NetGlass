@@ -303,3 +303,24 @@ data class LiveSpeedState(
     val onlineCount: Int = 0,
     val connected: Boolean = true,
 )
+
+@Immutable
+data class WanPingItem(
+    val name: String,
+    val device: String,
+    val proto: String,
+    val ip: String,
+    val up: Boolean,
+    val avgMs: Double,
+    val minMs: Double,
+    val maxMs: Double,
+    val lossPct: Int,
+    val status: String,
+)
+
+@Immutable
+data class WanPingResponse(
+    val ts: Long,
+    val target: String,
+    val wans: List<WanPingItem>,
+)

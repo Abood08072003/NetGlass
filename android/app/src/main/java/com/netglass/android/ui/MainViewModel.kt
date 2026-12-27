@@ -17,6 +17,7 @@ import com.netglass.android.data.NetGlassPrefs
 import com.netglass.android.data.ReleaseInfo
 import com.netglass.android.data.RulesResponse
 import com.netglass.android.data.SummaryResponse
+import com.netglass.android.data.WanPingItem
 import com.netglass.android.service.LiveSpeedService
 import com.netglass.android.ui.theme.AppThemeId
 import com.netglass.android.widget.NetGlassWidgetProvider
@@ -51,6 +52,9 @@ data class MainUiState(
     val summary: SummaryResponse? = null,
     val live: LiveResponse? = null,
     val rules: RulesResponse? = null,
+    val wanPings: List<WanPingItem> = emptyList(),
+    val wanPingTarget: String = "8.8.8.8",
+    val wanPingLoading: Boolean = false,
     val alerts: List<AlertItem> = emptyList(),
     val unreadAlerts: Int = 0,
     val isLoading: Boolean = false,
@@ -103,6 +107,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     var isUserScrolling: Boolean = false
 
+    @Volatile
+    var isInstallerRunning: Boolean = false
+
     private var pollJob: Job? = null
     private var tickCount = 0
 
@@ -145,7 +152,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(tab = tab) }
         when (tab) {
             MainTab.RULES -> if (_ui.value.rules == null) loadRules()
-            MainTab.LIVE -> loadLive(includeFullList = true)
+            MainTab.NETWORKS -> {
+                if (_ui.value.summary == null) loadSummary()
+                loadWanPing()
+            }
+            MainTab.LIVE -> {
+                loadLive(includeFullList = true)
+                loadWanPing()
+            }
             else -> if (_ui.value.summary == null) loadSummary()
         }
     }
@@ -443,6 +457,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         loadSummary()
         loadLive(includeFullList = true)
         loadRules()
+        loadWanPing()
+    }
+
+    fun setWanPingTarget(target: String) {
+        if (_ui.value.wanPingTarget == target) return
+        _ui.update { it.copy(wanPingTarget = target) }
+        loadWanPing(force = true)
+    }
+
+    fun loadWanPing(force: Boolean = false) {
+        if (isInstallerRunning) return
+        viewModelScope.launch {
+            _ui.update { it.copy(wanPingLoading = true) }
+            try {
+                val st = _ui.value
+                val resp = NetGlassApi.getWanPing(st.routerHost, st.wanPingTarget, force)
+                _ui.update { it.copy(wanPings = resp.wans, wanPingLoading = false) }
+            } catch (_: Exception) {
+                _ui.update { it.copy(wanPingLoading = false) }
+            }
+        }
     }
 
     fun loadSummary() {
@@ -730,6 +765,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pollJob = viewModelScope.launch {
             while (isActive) {
                 delay(sec * 1000L)
+                if (isInstallerRunning) continue
                 tickCount++
                 loadLive(includeFullList = _ui.value.tab == MainTab.LIVE)
                 val summaryEvery = maxOf(1, 9 / sec)
@@ -737,6 +773,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     (_ui.value.tab == MainTab.USAGE || _ui.value.tab == MainTab.NETWORKS)
                 ) {
                     loadSummary()
+                }
+                val pingEvery = maxOf(1, 12 / sec)
+                if (!isUserScrolling && tickCount % pingEvery == 0 &&
+                    (_ui.value.tab == MainTab.NETWORKS || _ui.value.tab == MainTab.LIVE)
+                ) {
+                    loadWanPing()
                 }
             }
         }

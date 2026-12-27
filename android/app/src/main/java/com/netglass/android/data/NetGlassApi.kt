@@ -609,6 +609,37 @@ object NetGlassApi {
     suspend fun clearAlerts(host: String): Boolean =
         getJson(host, mapOf("action" to "alerts_clear")).optBoolean("ok", false)
 
+    suspend fun getWanPing(host: String, target: String = "1.1.1.1", force: Boolean = false): WanPingResponse {
+        val p = mutableMapOf("action" to "ping", "target" to target)
+        if (force) p["force"] = "1"
+        val j = getJson(host, p)
+        val list = mutableListOf<WanPingItem>()
+        j.optJSONArray("wans")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                list.add(
+                    WanPingItem(
+                        name = o.optString("name"),
+                        device = o.optString("device"),
+                        proto = o.optString("proto"),
+                        ip = o.optString("ip"),
+                        up = o.optBoolean("up", false),
+                        avgMs = o.optDouble("avg_ms", -1.0),
+                        minMs = o.optDouble("min_ms", -1.0),
+                        maxMs = o.optDouble("max_ms", -1.0),
+                        lossPct = o.optInt("loss_pct", 100),
+                        status = o.optString("status", "timeout"),
+                    )
+                )
+            }
+        }
+        return WanPingResponse(
+            ts = j.optLong("ts", 0L),
+            target = j.optString("target", target),
+            wans = list,
+        )
+    }
+
     suspend fun testConnection(host: String): Boolean =
         runCatching { getLive(host).ts >= 0 }.getOrDefault(false)
 
