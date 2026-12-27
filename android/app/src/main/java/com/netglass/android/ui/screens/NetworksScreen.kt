@@ -229,7 +229,7 @@ internal fun pingQualityColor(ping: WanPingItem?, isUp: Boolean, pal: NetGlassPa
     ping == null -> pal.textDim
     ping.status != "ok" -> pal.danger
     ping.avgMs < 60.0 -> pal.green
-    ping.avgMs < 140.0 -> pal.warn
+    ping.avgMs < 140.0 -> pal.amber
     else -> pal.danger
 }
 

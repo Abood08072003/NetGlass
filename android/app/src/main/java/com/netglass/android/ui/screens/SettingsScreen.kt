@@ -500,15 +500,15 @@ private fun RouterInstallerSheet(
 
             // Flash safety warning banner
             Surface(
-                color = pal.warn.copy(alpha = 0.14f),
+                color = pal.amber.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, pal.warn.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, pal.amber.copy(alpha = 0.45f)),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
                     if (ar) "⚠️ لا تُعد تشغيل الراوتر أو تفصل الكهرباء أثناء التثبيت حتى تظهر رسالة النجاح وتتم مزامنة الفلاش (sync)."
                     else "⚠️ Do not reboot or unplug the router until installation finishes and flash sync completes.",
-                    color = pal.warn,
+                    color = pal.amber,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -561,7 +561,7 @@ private fun RouterInstallerSheet(
                                     if (ar) "آمن وسريع: يحدّث ملفات NetGlass فقط (~100 KB) دون لمس حزم النظام"
                                     else "Safe & fast: updates NetGlass files only (~100 KB), zero apk writes"
                                 },
-                                color = if (installPackages) pal.warn else pal.green,
+                                color = if (installPackages) pal.amber else pal.green,
                                 fontSize = 11.sp,
                             )
                         }
