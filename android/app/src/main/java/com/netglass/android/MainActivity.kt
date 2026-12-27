@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PieChart
@@ -309,6 +310,19 @@ private fun NetGlassApp(vm: MainViewModel) {
                                         modifier = Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)),
                                     )
                                     Text("NetGlass", color = pal.text, fontSize = 17.5.sp, fontWeight = FontWeight.ExtraBold)
+                                    if (ui.usingRemote) {
+                                        Surface(
+                                            color = pal.accent.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(99.dp),
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.CloudDone,
+                                                contentDescription = if (ar) "متصل عن بُعد" else "Remote",
+                                                tint = pal.accent,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp).size(13.dp),
+                                            )
+                                        }
+                                    }
                                 }
                                 if (!pal.useGlowStyle) {
                                     TopBarLiveSpeed(vm = vm)

@@ -21,6 +21,7 @@ object RouterInstaller {
         "usr/lib/netglass/collector.lua",
         "usr/lib/netglass/firewall.lua",
         "usr/lib/netglass/fw4-hook.sh",
+        "usr/lib/netglass/cloud-sync.lua",
         "etc/init.d/netglass",
     )
 
@@ -28,6 +29,8 @@ object RouterInstaller {
         "www/netglass/index.html",
         "www/netglass/app.js",
         "www/netglass/style.css",
+        "www/netglass/manifest.json",
+        "www/netglass/icon.svg",
     )
 
     private val http = OkHttpClient.Builder()

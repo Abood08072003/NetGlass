@@ -31,10 +31,51 @@ local function parse_query(qs)
     return params
 end
 
+local AUTH_TOKEN_FILE = "/etc/netglass/auth.token"
+
+local function read_auth_token()
+    local raw = C.read_file(AUTH_TOKEN_FILE)
+    if not raw then return "" end
+    return (raw:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+-- Constant-time string comparison (prevents timing leaks on API token)
+local function secure_eq(a, b)
+    if type(a) ~= "string" or type(b) ~= "string" then return false end
+    local la, lb = #a, #b
+    if la == 0 or la ~= lb then return false end
+    local diff = 0
+    for i = 1, la do
+        local ba, bb = a:byte(i), b:byte(i)
+        if ba ~= bb then diff = diff + 1 end
+    end
+    return diff == 0
+end
+
+local function extract_request_token(params)
+    local htok = os.getenv("HTTP_X_NETGLASS_TOKEN") or ""
+    if htok ~= "" then return htok end
+    local auth = os.getenv("HTTP_AUTHORIZATION") or ""
+    local bearer = auth:match("^[Bb]earer%s+(.+)$")
+    if bearer and bearer ~= "" then return bearer end
+    return params.token or ""
+end
+
+local function is_authorized(params)
+    local expected = read_auth_token()
+    if expected == "" then return true end
+    return secure_eq(extract_request_token(params), expected)
+end
+
 local function send_json(tbl, status)
     io.write("Status: " .. (status or "200 OK") .. "\r\n")
     io.write("Content-Type: application/json; charset=utf-8\r\n")
     io.write("Cache-Control: no-store, no-cache, must-revalidate\r\n")
+    io.write("X-Content-Type-Options: nosniff\r\n")
+    io.write("X-Frame-Options: DENY\r\n")
+    io.write("Referrer-Policy: no-referrer\r\n")
+    io.write("Cross-Origin-Resource-Policy: same-origin\r\n")
+    io.write("Permissions-Policy: camera=(), geolocation=(), microphone=()\r\n")
     io.write("\r\n")
     local ok, out = pcall(jsonc.stringify, tbl)
     if ok and out then
@@ -1551,6 +1592,9 @@ local function handle_export_csv(params)
     local fname_suffix = period == "custom" and (from_str .. "_to_" .. to_str) or (period .. "-" .. date_str)
     io.write("Status: 200 OK\r\n")
     io.write("Content-Type: text/csv; charset=utf-8\r\n")
+    io.write("X-Content-Type-Options: nosniff\r\n")
+    io.write("X-Frame-Options: DENY\r\n")
+    io.write("Referrer-Policy: no-referrer\r\n")
     io.write("Content-Disposition: attachment; filename=\"netglass-" .. fname_suffix .. ".csv\"\r\n")
     io.write("\r\n")
     io.write("\239\187\191") -- UTF-8 BOM for Arabic Excel support
@@ -1672,7 +1716,44 @@ if os.getenv("REQUEST_METHOD") == "POST" then
     end
 end
 
+local MUTATING_ACTIONS = {
+    rename = true, merge = true, unmerge = true,
+    save_rule = true, toggle_rule = true, delete_rule = true,
+    kick = true, alerts_read = true, alerts_clear = true,
+    flush = true, set_auth = true,
+}
+
+local function handle_auth_status(params)
+    local expected = read_auth_token()
+    send_json({
+        auth_enabled = expected ~= "",
+        authorized = is_authorized(params),
+    })
+end
+
+local function handle_set_auth(params)
+    local new_tok = (params.new_token or ""):gsub("[%c\t\r\n]", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if new_tok == "" then
+        os.remove(AUTH_TOKEN_FILE)
+        send_json({ ok = true, auth_enabled = false })
+        return
+    end
+    if #new_tok < 8 or #new_tok > 128 then
+        send_json({ error = "token_length_8_to_128" }, "400 Bad Request")
+        return
+    end
+    fs.mkdirr(C.ETC_DIR)
+    local ok = C.write_file_atomic(AUTH_TOKEN_FILE, new_tok .. "\n")
+    if ok then os.execute("chmod 600 " .. AUTH_TOKEN_FILE .. " >/dev/null 2>&1") end
+    send_json({ ok = ok, auth_enabled = ok })
+end
+
 local action = params.action or "summary"
+if MUTATING_ACTIONS[action] and not is_authorized(params) then
+    send_json({ error = "unauthorized", auth_required = true }, "401 Unauthorized")
+    return
+end
+
 if action == "summary" then
     handle_summary(params)
 elseif action == "device" then
@@ -1707,6 +1788,10 @@ elseif action == "export_csv" then
     handle_export_csv(params)
 elseif action == "ping" then
     handle_ping(params)
+elseif action == "auth_status" then
+    handle_auth_status(params)
+elseif action == "set_auth" then
+    handle_set_auth(params)
 else
     send_json({ error = "unknown_action" }, "400 Bad Request")
 end

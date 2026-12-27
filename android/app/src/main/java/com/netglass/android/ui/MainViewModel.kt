@@ -62,8 +62,14 @@ data class MainUiState(
     val error: String? = null,
     val toast: String? = null,
     val themeId: AppThemeId = AppThemeId.AUTO_SYSTEM,
-    val lang: String = "ar",
+    val lang: String = "en",
     val routerHost: String = "192.168.1.1",
+    val remoteUrl: String = "",
+    val apiToken: String = "",
+    val cfClientId: String = "",
+    val cfClientSecret: String = "",
+    val autoRemoteFallback: Boolean = true,
+    val usingRemote: Boolean = false,
     val refreshSec: Int = 3,
     val alertsEnabled: Boolean = true,
     val liveSpeedNotif: Boolean = false,
@@ -90,6 +96,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             themeId = AppThemeId.fromId(prefs.themeId),
             lang = prefs.lang,
             routerHost = prefs.routerHost,
+            remoteUrl = prefs.remoteUrl,
+            apiToken = prefs.apiToken,
+            cfClientId = prefs.cfClientId,
+            cfClientSecret = prefs.cfClientSecret,
+            autoRemoteFallback = prefs.autoRemoteFallback,
             refreshSec = prefs.refreshSec,
             alertsEnabled = prefs.alertsEnabled,
             liveSpeedNotif = prefs.liveSpeedNotif,
@@ -114,6 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var tickCount = 0
 
     init {
+        prefs.syncApiConfig()
         AlertPollWorker.schedule(application, prefs.alertsEnabled)
         if (prefs.liveSpeedNotif && AlertPollWorker.hasNotificationPermission(application)) {
             runCatching { LiveSpeedService.start(application) }
@@ -273,10 +285,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun testRouterConnection(host: String) {
         val clean = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
         viewModelScope.launch {
-            val ok = NetGlassApi.testConnection(clean)
+            val (ok, detail) = NetGlassApi.testDirectEndpoint(
+                target = clean,
+                token = _ui.value.apiToken,
+                cfId = _ui.value.cfClientId,
+                cfSecret = _ui.value.cfClientSecret,
+            )
             showToast(
                 if (ok) tr("تم الاتصال بالراوتر بنجاح ✓", "Connected to router ✓")
-                else tr("تعذّر الاتصال بالعنوان $clean", "Could not reach $clean")
+                else tr("تعذّر الاتصال بـ $clean ($detail)", "Could not reach $clean ($detail)")
+            )
+        }
+    }
+
+    fun saveRemoteConfig(
+        remoteUrl: String,
+        apiToken: String,
+        cfClientId: String,
+        cfClientSecret: String,
+        autoFallback: Boolean,
+    ) {
+        val cleanUrl = remoteUrl.trim().trimEnd('/')
+        prefs.remoteUrl = cleanUrl
+        prefs.apiToken = apiToken.trim()
+        prefs.cfClientId = cfClientId.trim()
+        prefs.cfClientSecret = cfClientSecret.trim()
+        prefs.autoRemoteFallback = autoFallback
+        prefs.syncApiConfig()
+        _ui.update {
+            it.copy(
+                remoteUrl = cleanUrl,
+                apiToken = apiToken.trim(),
+                cfClientId = cfClientId.trim(),
+                cfClientSecret = cfClientSecret.trim(),
+                autoRemoteFallback = autoFallback,
+                error = null,
+            )
+        }
+        refreshAll()
+        NetGlassWidgetProvider.triggerRefresh(getApplication())
+        showToast(tr("تم حفظ إعدادات الوصول عن بُعد والحماية ✓", "Remote access & security settings saved ✓"))
+    }
+
+    fun testRemoteConnection(
+        remoteUrl: String,
+        apiToken: String,
+        cfClientId: String,
+        cfClientSecret: String,
+    ) {
+        viewModelScope.launch {
+            val (ok, detail) = NetGlassApi.testDirectEndpoint(
+                target = remoteUrl,
+                token = apiToken,
+                cfId = cfClientId,
+                cfSecret = cfClientSecret,
+            )
+            showToast(
+                if (ok) tr("نجح الاتصال السحابي عن بُعد ✓", "Remote HTTPS connection succeeded ✓")
+                else tr("فشل الاتصال عن بُعد: $detail", "Remote connection failed: $detail")
             )
         }
     }
@@ -446,7 +512,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val l = NetGlassApi.getLive(st.routerHost)
                 val r = NetGlassApi.getRules(st.routerHost)
                 _liveSpeed.value = LiveSpeedState(l.wanRxBps, l.wanTxBps, l.onlineClients.size, true)
-                _ui.update { it.copy(summary = s, live = l, rules = r, unreadAlerts = s.unreadAlerts, error = null, isRefreshing = false) }
+                _ui.update { it.copy(summary = s, live = l, rules = r, unreadAlerts = s.unreadAlerts, usingRemote = NetGlassApi.usingRemote, error = null, isRefreshing = false) }
             } catch (e: Exception) {
                 _ui.update { it.copy(error = e.message ?: "Connection failed", isRefreshing = false) }
             }
@@ -494,7 +560,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     to = st.customTo,
                     showRouter = !st.hideRouterMacs,
                 )
-                _ui.update { it.copy(summary = s, unreadAlerts = s.unreadAlerts, isLoading = false, error = null) }
+                _ui.update { it.copy(summary = s, unreadAlerts = s.unreadAlerts, usingRemote = NetGlassApi.usingRemote, isLoading = false, error = null) }
             } catch (e: Exception) {
                 _ui.update { it.copy(isLoading = false, error = e.message ?: "Connection failed") }
             }
@@ -507,7 +573,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val l = NetGlassApi.getLive(_ui.value.routerHost)
                 _liveSpeed.value = LiveSpeedState(l.wanRxBps, l.wanTxBps, l.onlineClients.size, true)
                 if (includeFullList || _ui.value.tab == MainTab.LIVE) {
-                    _ui.update { it.copy(live = l, error = null) }
+                    _ui.update { it.copy(live = l, usingRemote = NetGlassApi.usingRemote, error = null) }
+                } else if (_ui.value.usingRemote != NetGlassApi.usingRemote) {
+                    _ui.update { it.copy(usingRemote = NetGlassApi.usingRemote) }
                 }
             } catch (_: Exception) {
                 _liveSpeed.update { it.copy(connected = false) }

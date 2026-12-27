@@ -81,6 +81,11 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
     val ar = ui.lang == "ar"
     val cardShape = RoundedCornerShape(pal.cardRadiusDp.dp)
     var hostInput by remember(ui.routerHost) { mutableStateOf(ui.routerHost) }
+    var remoteUrlInput by remember(ui.remoteUrl) { mutableStateOf(ui.remoteUrl) }
+    var apiTokenInput by remember(ui.apiToken) { mutableStateOf(ui.apiToken) }
+    var cfIdInput by remember(ui.cfClientId) { mutableStateOf(ui.cfClientId) }
+    var cfSecretInput by remember(ui.cfClientSecret) { mutableStateOf(ui.cfClientSecret) }
+    var autoFallbackInput by remember(ui.autoRemoteFallback) { mutableStateOf(ui.autoRemoteFallback) }
     var notifGranted by remember { mutableStateOf(AlertPollWorker.hasNotificationPermission(context)) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
@@ -364,6 +369,114 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
             }
         }
 
+        // 5b. Remote Access & Security (Cloudflare Tunnel / Worker + API Token)
+        item {
+            Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.cardBorder), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (ar) "الوصول عن بُعد والحماية (Cloudflare)" else "Remote Access & Security (Cloudflare)",
+                            color = pal.text,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                        )
+                        if (ui.usingRemote) {
+                            Surface(color = pal.accent.copy(alpha = 0.16f), shape = RoundedCornerShape(99.dp)) {
+                                Text(
+                                    if (ar) "سحابي ☁️" else "Remote ☁️",
+                                    color = pal.accent,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        if (ar) "اربط رابط Cloudflare Tunnel أو Worker الخاص بك لإدارة الراوتر من خارج المنزل بأمان مع التبديل التلقائي."
+                        else "Connect your own Cloudflare Tunnel or Worker URL to manage your router securely from anywhere with auto LAN/Remote fallback.",
+                        color = pal.textDim,
+                        fontSize = 11.5.sp,
+                    )
+                    OutlinedTextField(
+                        value = remoteUrlInput,
+                        onValueChange = { remoteUrlInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text(if (ar) "رابط الوصول عن بُعد (اختياري)" else "Remote HTTPS URL (optional)") },
+                        placeholder = { Text(NetGlassApi.ltr("https://netglass.example.com"), fontSize = 12.sp) },
+                    )
+                    OutlinedTextField(
+                        value = apiTokenInput,
+                        onValueChange = { apiTokenInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(if (ar) "رمز الحماية API Token (اختياري)" else "API Token / Secret (optional)") },
+                    )
+                    OutlinedTextField(
+                        value = cfIdInput,
+                        onValueChange = { cfIdInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("CF-Access-Client-Id (${if (ar) "اختياري" else "optional"})") },
+                    )
+                    OutlinedTextField(
+                        value = cfSecretInput,
+                        onValueChange = { cfSecretInput = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("CF-Access-Client-Secret (${if (ar) "اختياري" else "optional"})") },
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (ar) "التبديل التلقائي (محلي ← عن بُعد)" else "Auto LAN → Remote Fallback",
+                                color = pal.text,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (ar) "يجرّب الراوتر المحلي أولاً ثم يتحوّل للرابط السحابي عند الخروج"
+                                else "Tries local LAN first, automatically switches to HTTPS when away",
+                                color = pal.textDim,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Switch(checked = autoFallbackInput, onCheckedChange = { autoFallbackInput = it })
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                vm.saveRemoteConfig(
+                                    remoteUrl = remoteUrlInput,
+                                    apiToken = apiTokenInput,
+                                    cfClientId = cfIdInput,
+                                    cfClientSecret = cfSecretInput,
+                                    autoFallback = autoFallbackInput,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
+                        ) { Text(if (ar) "حفظ" else "Save") }
+                        OutlinedButton(
+                            enabled = remoteUrlInput.trim().isNotEmpty(),
+                            onClick = {
+                                vm.testRemoteConnection(
+                                    remoteUrl = remoteUrlInput,
+                                    apiToken = apiTokenInput,
+                                    cfClientId = cfIdInput,
+                                    cfClientSecret = cfSecretInput,
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(if (ar) "اختبار عن بُعد" else "Test Remote") }
+                    }
+                }
+            }
+        }
+
         // 6. 1-Tap SSH Install / Update NetGlass Engine on Router
         item {
             Surface(color = pal.card, shape = cardShape, border = BorderStroke(1.dp, pal.accent.copy(alpha = 0.45f)), modifier = Modifier.fillMaxWidth()) {
@@ -435,7 +548,8 @@ fun SettingsScreen(ui: MainUiState, vm: MainViewModel) {
                         }
                         OutlinedButton(
                             onClick = {
-                                val url = "http://${ui.routerHost}/cgi-bin/luci"
+                                val raw = ui.routerHost.trim()
+                                val url = if (raw.startsWith("http://") || raw.startsWith("https://")) "$raw/cgi-bin/luci" else "http://$raw/cgi-bin/luci"
                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                             },
                             modifier = Modifier.weight(1f),

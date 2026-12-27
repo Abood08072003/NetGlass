@@ -1,4 +1,7 @@
 :root {
+  color-scheme: dark light;
+  accent-color: #38bdf8;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
   --bg: #070b14;
   --body-bg-image: radial-gradient(circle at 85% 6%, rgba(56, 189, 248, 0.14), transparent 42%), radial-gradient(circle at 12% 88%, rgba(99, 102, 241, 0.14), transparent 44%);
   --bg-elev: #0f172a;
@@ -1902,3 +1905,56 @@ html[dir="ltr"] .bulk-dev-sub { text-align: left; }
 }
 .bulk-pane { display: none; flex-direction: column; gap: 10px; }
 .bulk-pane.active { display: flex; }
+
+/* ==================== WAN PING MONITOR (v3.0) ==================== */
+.ping-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.ping-chip {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ping-chip.active {
+  border-color: var(--ul);
+  background: var(--chip-bg);
+  color: var(--ul);
+}
+.ping-pill {
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 800;
+  border: 1px solid transparent;
+}
+.ping-good { color: #10b981; background: rgba(16,185,129,0.14); border-color: rgba(16,185,129,0.35); }
+.ping-mid  { color: #f59e0b; background: rgba(245,158,11,0.14); border-color: rgba(245,158,11,0.35); }
+.ping-bad  { color: #ef4444; background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.35); }
+.ping-dim  { color: var(--text-dim); background: var(--bg-elev); border-color: var(--border); }
+
+.live-ping-strip {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.live-ping-item {
+  flex: 1 1 120px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  font-weight: 700;
+}

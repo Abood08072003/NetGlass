@@ -1,7 +1,7 @@
 {
-  "name": "NetGlass — مراقب الشبكة",
+  "name": "NetGlass — OpenWrt Network Monitor",
   "short_name": "NetGlass",
-  "description": "مراقبة استهلاك الإنترنت لكل الأجهزة والشبكات على راوتر OpenWrt",
+  "description": "Real-time per-device traffic, WAN ping, speed limits, and parental control for OpenWrt routers",
   "start_url": "/netglass/",
   "scope": "/netglass/",
   "display": "standalone",

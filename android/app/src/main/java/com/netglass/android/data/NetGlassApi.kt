@@ -12,34 +12,96 @@ import java.util.concurrent.TimeUnit
 
 object NetGlassApi {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
-    private fun baseUrl(host: String): String {
-        val clean = host.trim()
-            .removePrefix("http://")
-            .removePrefix("https://")
-            .trimEnd('/')
-            .ifEmpty { "192.168.1.1" }
-        return "http://$clean/cgi-bin/netglass"
+    private val fastLanClient = OkHttpClient.Builder()
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(false)
+        .build()
+
+    @Volatile var remoteUrl: String = ""
+        private set
+    @Volatile var apiToken: String = ""
+        private set
+    @Volatile var cfClientId: String = ""
+        private set
+    @Volatile var cfClientSecret: String = ""
+        private set
+    @Volatile var autoFallback: Boolean = true
+        private set
+    @Volatile var usingRemote: Boolean = false
+        private set
+
+    fun configureAuth(
+        remoteUrl: String,
+        apiToken: String,
+        cfClientId: String,
+        cfClientSecret: String,
+        autoFallback: Boolean,
+    ) {
+        this.remoteUrl = remoteUrl.trim().trimEnd('/')
+        this.apiToken = apiToken.trim()
+        this.cfClientId = cfClientId.trim()
+        this.cfClientSecret = cfClientSecret.trim()
+        this.autoFallback = autoFallback
+        if (this.remoteUrl.isEmpty()) usingRemote = false
+    }
+
+    private fun baseUrl(hostOrUrl: String): String {
+        val raw = hostOrUrl.trim().trimEnd('/').ifEmpty { "192.168.1.1" }
+        val withScheme = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+            raw
+        } else {
+            "http://$raw"
+        }
+        return if (withScheme.endsWith("/cgi-bin/netglass")) withScheme else "$withScheme/cgi-bin/netglass"
+    }
+
+    private fun executeOnce(httpClient: OkHttpClient, target: String, params: Map<String, String>): Pair<String, String> {
+        val parsed = baseUrl(target).toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid router endpoint: $target")
+        val ub = parsed.newBuilder()
+        params.forEach { (k, v) -> ub.addQueryParameter(k, v) }
+        val rb = Request.Builder().url(ub.build()).get()
+        if (apiToken.isNotEmpty()) {
+            rb.header("X-NetGlass-Token", apiToken)
+            rb.header("Authorization", "Bearer $apiToken")
+        }
+        if (cfClientId.isNotEmpty() && cfClientSecret.isNotEmpty()) {
+            rb.header("CF-Access-Client-Id", cfClientId)
+            rb.header("CF-Access-Client-Secret", cfClientSecret)
+        }
+        httpClient.newCall(rb.build()).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw RuntimeException("HTTP ${resp.code}: ${body.take(120)}")
+            }
+            val cd = resp.header("Content-Disposition").orEmpty()
+            return body to cd
+        }
     }
 
     private suspend fun getRaw(host: String, params: Map<String, String>): Pair<String, String> =
         withContext(Dispatchers.IO) {
-            val parsed = baseUrl(host).toHttpUrlOrNull()
-                ?: throw IllegalArgumentException("Invalid router host: $host")
-            val ub = parsed.newBuilder()
-            params.forEach { (k, v) -> ub.addQueryParameter(k, v) }
-            val req = Request.Builder().url(ub.build()).get().build()
-            client.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    throw RuntimeException("HTTP ${resp.code}: ${body.take(120)}")
-                }
-                val cd = resp.header("Content-Disposition").orEmpty()
-                body to cd
+            val hasRemote = autoFallback && remoteUrl.isNotEmpty() &&
+                !host.trim().equals(remoteUrl, ignoreCase = true)
+            if (!hasRemote) {
+                val res = executeOnce(client, host, params)
+                usingRemote = host.trim().startsWith("https://", ignoreCase = true)
+                return@withContext res
+            }
+            try {
+                val res = executeOnce(fastLanClient, host, params)
+                usingRemote = false
+                res
+            } catch (lanErr: Exception) {
+                val res = executeOnce(client, remoteUrl, params)
+                usingRemote = true
+                res
             }
         }
 
@@ -656,6 +718,41 @@ object NetGlassApi {
 
     suspend fun testConnection(host: String): Boolean =
         runCatching { getLive(host).ts >= 0 }.getOrDefault(false)
+
+    suspend fun testDirectEndpoint(
+        target: String,
+        token: String,
+        cfId: String,
+        cfSecret: String,
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
+            val clean = target.trim().trimEnd('/')
+            if (clean.isEmpty()) return@withContext false to "Empty URL"
+            val parsed = baseUrl(clean).toHttpUrlOrNull()
+                ?: return@withContext false to "Invalid URL"
+            val ub = parsed.newBuilder().addQueryParameter("action", "live")
+            val rb = Request.Builder().url(ub.build()).get()
+            if (token.trim().isNotEmpty()) {
+                rb.header("X-NetGlass-Token", token.trim())
+                rb.header("Authorization", "Bearer ${token.trim()}")
+            }
+            if (cfId.trim().isNotEmpty() && cfSecret.trim().isNotEmpty()) {
+                rb.header("CF-Access-Client-Id", cfId.trim())
+                rb.header("CF-Access-Client-Secret", cfSecret.trim())
+            }
+            client.newCall(rb.build()).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext false to "HTTP ${resp.code}"
+                }
+                val j = JSONObject(body)
+                val ok = j.has("ts") || j.has("wan_rx_bps")
+                ok to if (ok) "OK" else "Unexpected response"
+            }
+        } catch (e: Exception) {
+            false to (e.message ?: "Connection failed")
+        }
+    }
 
     private fun jsonArrayToStrings(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()

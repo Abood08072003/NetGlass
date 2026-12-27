@@ -54,7 +54,9 @@ class NetGlassWidgetProvider : AppWidgetProvider() {
         ids: IntArray,
     ) {
         val prefs = NetGlassPrefs(context)
+        prefs.syncApiConfig()
         val host = prefs.routerHost
+        val ar = prefs.lang == "ar"
 
         val sysNight = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val isLight = when (prefs.themeId) {
@@ -106,9 +108,11 @@ class NetGlassWidgetProvider : AppWidgetProvider() {
             views.setTextViewText(R.id.widget_ul, NetGlassApi.fmtSpeed(live.wanTxBps))
             views.setTextViewText(R.id.widget_today, NetGlassApi.fmtBytesCompact(summary.totals.total))
             views.setTextViewText(R.id.widget_online, "● ${live.onlineClients.size}")
-            views.setTextViewText(R.id.widget_status, NetGlassApi.ltr(host) + " • متصل")
+            val onlineLbl = if (ar) "متصل" else "Online"
+            views.setTextViewText(R.id.widget_status, NetGlassApi.ltr(host) + " • $onlineLbl")
         } catch (_: Exception) {
-            views.setTextViewText(R.id.widget_status, NetGlassApi.ltr(host) + " • غير متصل")
+            val offlineLbl = if (ar) "غير متصل" else "Offline"
+            views.setTextViewText(R.id.widget_status, NetGlassApi.ltr(host) + " • $offlineLbl")
         }
 
         ids.forEach { mgr.updateAppWidget(it, views) }

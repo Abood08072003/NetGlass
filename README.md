@@ -1,61 +1,85 @@
 # NetGlass
 
-**NetGlass** is a lightweight, real-time network traffic monitor, per-device analytics dashboard, and bandwidth/access control web app built specifically for **OpenWrt** routers.
+**NetGlass** is an open-source, lightweight real-time network monitor, per-device analytics dashboard, bandwidth/access controller, and native **Android companion app** built for **OpenWrt** routers (`21.02` through `25.12+`).
 
-It is designed for resource-constrained routers (such as MIPS devices with limited RAM and flash storage) using pure **Lua 5.1** on the backend and a responsive, zero-dependency Arabic glassmorphism **PWA** on the frontend.
+Engineered for constrained routers (including 16 MB NOR-flash MIPS/ARM devices), NetGlass pairs a zero-bloat **Lua 5.1** backend (`uHTTPd` CGI + `nlbwmon` + `fw4`/`nftables` & `fw3`/`iptables`) with a modern zero-dependency **PWA Web UI** and a native **Kotlin / Jetpack Compose** Android app.
 
 ---
 
-## Features
-- **Live Bandwidth Monitoring:** 2-second zero-fork live sampling via `/proc/net/dev` and `hostapd` `ubus`.
-- **Per-Device & Per-Network Analytics:** Hourly and daily traffic breakdowns powered by `nlbwmon` accounting.
-- **Flash-Safe RAM Storage:** Active stats live in `/tmp/netglass` (RAM) and flush periodically to persistent storage (`/etc/netglass/data`).
-- **Device Control & Policies:** Per-device blocking, quotas, and time schedules enforced via `iptables` (`firewall.lua`).
-- **Mobile-First PWA:** Installable web app accessible at `http://<router-ip>/netglass/`.
+## Highlights (`v3.0.0`)
+
+- **Live Bandwidth & Multi-WAN Ping Monitoring:** Real-time `↓`/`↑` telemetry via `/proc/net/dev` and `hostapd` `ubus`, plus policy-route-safe per-WAN ICMP latency (`8.8.8.8`, `1.1.1.1`, `9.9.9.9`).
+- **Per-Device, Per-LAN & Per-SSID Analytics:** Hourly, daily, weekly, monthly, and custom-range charts powered by `nlbwmon`.
+- **Unified Device Control Engine:** Internet block, app/domain filters, speed limits (`tc` HTB/SFQ), data quotas, and time schedules — applied to single or multiple devices at once.
+- **Flash-Safe Storage & Safe SSH Installer:** Active counters stay in RAM (`/tmp/netglass`) with periodic flushes to `/etc/netglass/data`. The in-app SSH installer updates NetGlass files cleanly (~100 KB) with explicit `sync` and never overwrites system packages unless requested.
+- **Cloudflare Remote Access (Global, BYO Endpoint):** Connect securely from outside your home network via your own **Cloudflare Tunnel** (with optional Cloudflare Zero Trust Service Tokens) or the included **Cloudflare Worker + KV Relay** (`cloudflare/`), with automatic Local LAN → Remote HTTPS fallback.
+- **Hardened Security Posture:** Strict HTTP security headers (`CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `CORP`), optional constant-time API Token protection for mutating endpoints (`/etc/netglass/auth.token`), biometric lock, and `android:allowBackup="false"`.
+- **Global Bilingual Experience:** Full **English & Arabic (RTL/LTR)** support with automatic system/browser language detection and adaptive dark/light themes + icons.
+
+---
 
 ## Project Structure
+
 ```text
 NetGlass/
 ├── rootfs/
-│   ├── etc/init.d/netglass          # procd service definition
+│   ├── etc/init.d/netglass            # procd service definition
 │   ├── usr/lib/netglass/
-│   │   ├── collector.lua            # Background metrics & policy daemon
-│   │   ├── common.lua               # Shared helpers & storage utilities
-│   │   └── firewall.lua             # Quota, schedule & block enforcement
+│   │   ├── collector.lua              # Background metrics & policy daemon
+│   │   ├── common.lua                 # Shared helpers & storage utilities
+│   │   ├── firewall.lua               # Quota, schedule, block & tc enforcement
+│   │   ├── fw4-hook.sh                # OpenWrt 22.03–25.12+ fw4 reload hook
+│   │   └── cloud-sync.lua             # Optional lightweight Cloudflare Worker sync
 │   └── www/
-│       ├── cgi-bin/netglass         # uHTTPd Lua CGI JSON API
-│       └── netglass/                # Frontend PWA (HTML/CSS/JS/SVG)
-├── deploy.sh                        # Deploy local changes to OpenWrt router
-├── pull.sh                          # Pull live files from router into repo
-└── AGENTS.md                        # Antigravity dev/deploy/GitHub workflow rules
+│       ├── cgi-bin/netglass           # Hardened Lua CGI JSON API (+ optional auth)
+│       └── netglass/                  # Zero-dependency PWA Web UI (HTML/CSS/JS)
+├── android/                           # Native Kotlin + Jetpack Compose (Material 3) app
+├── cloudflare/                        # Self-hosted Cloudflare Worker + KV relay template
+├── deploy.sh                          # Deploy rootfs/ to any OpenWrt router over SSH
+└── pull.sh                            # Pull live files from router back into repo
 ```
 
-## Requirements (OpenWrt)
-- **OpenWrt 25.12+** (`fw4` / `nftables` + `apk`) — also backwards-compatible with OpenWrt 21.02+ (`fw3` / `iptables`).
-- Required packages on OpenWrt 25.12+:
-  ```sh
-  apk update
-  apk add lua luci-lib-nixio luci-lib-jsonc libubus-lua nlbwmon tc-tiny kmod-sched-core iptables-nft ip6tables-nft kmod-ipt-filter iptables-mod-filter
-  ```
-- SSH access to the router (`root@192.168.1.1`).
+---
 
-## Quick Install / Deploy
+## Quick Start
+
+### 1. OpenWrt Router Setup
+Supported on **OpenWrt 25.12+** (`fw4` / `nftables` + `apk`) and **OpenWrt 21.02–24.10** (`fw3`/`fw4` + `opkg`):
+
+```sh
+# On OpenWrt 25.12+ (apk):
+apk update
+apk add lua luci-lib-nixio luci-lib-jsonc libubus-lua nlbwmon tc-tiny kmod-sched-core iptables-nft ip6tables-nft kmod-ipt-filter iptables-mod-filter
+```
+
+Deploy from your computer/phone:
 ```bash
 bash deploy.sh 192.168.1.1
 ```
-Then open: `http://192.168.1.1/netglass/`
+Then open `http://192.168.1.1/netglass/` in any browser — or install directly from inside the Android app (**Settings → Install / Update NetGlass on Router (SSH)**).
 
-## Pull Changes from Router
-If you edited files directly on the router and want to sync them back to this repository:
-```bash
-bash pull.sh 192.168.1.1
+### 2. Native Android App
+Download the latest signed APK from [**GitHub Releases**](https://github.com/Abood08072003/NetGlass/releases/latest):
+- 5 swipeable tabs (`Usage`, `Control`, `Networks`, `Live`, `Settings`) with 120 Hz Compose Canvas charts.
+- **8 themes** (Aurora, Obsidian OLED, Cyber Telemetry, Daylight, Sunset Velvet, Emerald Bento + Material You Dark/Light) with adaptive launcher icon.
+- Background **WorkManager** alerts (with 1-tap *Block Now* action), persistent Live Speed notification, and Home Screen Widget.
+- Built-in **In-App Updater** via GitHub Releases.
+
+### 3. Optional API Token Security
+To require an API token for mutating actions (rules, kick, rename, merge, flush) over LAN or remote tunnels:
+```sh
+mkdir -p /etc/netglass
+echo "YOUR_STRONG_RANDOM_TOKEN" > /etc/netglass/auth.token
+chmod 600 /etc/netglass/auth.token
 ```
+Enter the same token in the Web UI (Settings → API Token) and Android app (Settings → Remote Access & Security).
 
-## Native Android App (`android/`)
-A native **Kotlin + Jetpack Compose (Material 3)** Android companion app lives in `android/` featuring:
-- All 5 tabs (`Usage`, `Control`, `Networks`, `Live`, `Settings`) with native Compose Canvas charts.
-- Multi-device **Add Control Rule** sheet (Internet, Apps/Domains, Speed Limit, Quota, Time Schedule).
-- **8 themes** (Aurora, Obsidian OLED, Cyber Telemetry, Daylight, Sunset Velvet, Emerald Bento + **Material You Dark/Light**).
-- Background **WorkManager** alert notifications & **Home Screen Widget** (`↓`/`↑` live speeds & today's total).
-- 1-tap **SSH Install / Update NetGlass Engine & Web UI** directly from GitHub onto any OpenWrt router.
-- Automated APK builds via **GitHub Actions** (`.github/workflows/build-android.yml`).
+### 4. Optional Remote Access via Cloudflare
+See [`cloudflare/README.md`](cloudflare/README.md) for both deployment options:
+1. **Cloudflare Tunnel (`cloudflared`)** — full live control & read/write access (recommended for routers with ≥32 MB flash or a local Linux/Pi/OpenWrt host).
+2. **Cloudflare Worker + KV Relay (`cloudflare/` + `cloud-sync.lua`)** — zero-daemon telemetry relay for 16 MB NOR-flash routers.
+
+---
+
+## License
+Open-source under the MIT License.

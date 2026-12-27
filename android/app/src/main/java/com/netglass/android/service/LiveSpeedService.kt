@@ -52,10 +52,12 @@ class LiveSpeedService : Service() {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             while (isActive) {
                 try {
+                    prefs.syncApiConfig()
                     val live = NetGlassApi.getLive(prefs.routerHost)
                     val title = "↓ ${NetGlassApi.fmtSpeed(live.wanRxBps)}  •  ↑ ${NetGlassApi.fmtSpeed(live.wanTxBps)}"
-                    val sub = if (prefs.lang == "ar") "${live.onlineClients.size} أجهزة متصلة • ${prefs.routerHost}"
-                    else "${live.onlineClients.size} online • ${prefs.routerHost}"
+                    val endpointLabel = if (NetGlassApi.usingRemote) "☁️" else prefs.routerHost
+                    val sub = if (prefs.lang == "ar") "${live.onlineClients.size} أجهزة متصلة • $endpointLabel"
+                    else "${live.onlineClients.size} online • $endpointLabel"
                     nm.notify(NOTIF_ID, buildNotification(title, sub))
                 } catch (_: Exception) {
                     val sub = if (prefs.lang == "ar") "غير متصل بالراوتر (${prefs.routerHost})"

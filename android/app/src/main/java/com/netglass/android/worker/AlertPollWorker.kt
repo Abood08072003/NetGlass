@@ -32,6 +32,7 @@ class AlertPollWorker(
         if (!prefs.alertsEnabled) return Result.success()
 
         return try {
+            prefs.syncApiConfig()
             val resp = NetGlassApi.getAlerts(prefs.routerHost)
             val prevTs = prefs.lastAlertTs
             val fresh = resp.alerts.filter { it.ts > prevTs }.sortedBy { it.ts }
@@ -157,7 +158,10 @@ class AlertPollWorker(
         }
 
         fun postNotifications(context: Context, count: Int, latestText: String, mac: String = "") {
-            val title = if (count > 1) "NetGlass ($count تنبيهات)" else "NetGlass"
+            val ar = NetGlassPrefs(context).lang == "ar"
+            val title = if (count > 1) {
+                if (ar) "NetGlass ($count تنبيهات)" else "NetGlass ($count alerts)"
+            } else "NetGlass"
             postAlertNotification(context, 4201, title, latestText, mac = mac, deviceName = latestText)
         }
 

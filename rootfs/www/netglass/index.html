@@ -2,14 +2,17 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#06080e">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none';">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>NetGlass — مراقب الشبكة</title>
+  <title>NetGlass — OpenWrt Network Monitor</title>
   <link rel="manifest" href="/netglass/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/netglass/icon.svg">
-  <link rel="stylesheet" href="/netglass/style.css?v=7">
+  <link rel="stylesheet" href="/netglass/style.css?v=8">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -140,6 +143,17 @@
     <!-- ==================== TAB 2: NETWORKS ==================== -->
     <main id="tab-networks" class="tab-panel">
       <section class="section-head">
+        <span data-i18n="wan_uplinks">خطوط الإنترنت والبينغ (WAN Ping)</span>
+        <button id="btn-ping-refresh" class="mini-btn" aria-label="تحديث البينغ" title="تحديث البينغ">↻</button>
+      </section>
+      <div class="ping-toolbar" id="ping-targets" role="group" aria-label="Ping Target">
+        <button type="button" class="ping-chip active" data-ping-target="8.8.8.8">8.8.8.8</button>
+        <button type="button" class="ping-chip" data-ping-target="1.1.1.1">1.1.1.1</button>
+        <button type="button" class="ping-chip" data-ping-target="9.9.9.9">9.9.9.9</button>
+      </div>
+      <div id="wan-cards" class="cards-grid"></div>
+
+      <section class="section-head">
         <span data-i18n="wifi_ssids">شبكات الواي فاي (SSIDs)</span>
       </section>
       <div id="ssid-cards" class="cards-grid"></div>
@@ -148,11 +162,6 @@
         <span data-i18n="lan_groups">الشبكات الفرعية (LAN / Subnets)</span>
       </section>
       <div id="lan-cards" class="cards-grid"></div>
-
-      <section class="section-head">
-        <span data-i18n="wan_uplinks">خطوط الإنترنت (WAN)</span>
-      </section>
-      <div id="wan-cards" class="cards-grid"></div>
     </main>
 
     <!-- ==================== TAB 3: LIVE ==================== -->
@@ -167,6 +176,8 @@
           <span id="live-big-ul" class="big-num">0 B/s</span>
         </div>
       </section>
+
+      <section id="live-ping-strip" class="live-ping-strip"></section>
 
       <section class="chart-card live-chart-card">
         <div class="chart-meta">
@@ -221,6 +232,10 @@
         <div class="setting-row">
           <span data-i18n="language">اللغة / Language</span>
           <button id="btn-lang" class="btn-chip">English</button>
+        </div>
+        <div class="setting-row">
+          <span data-i18n="api_token_lbl">رمز الحماية (API Token)</span>
+          <button id="btn-api-token" class="btn-chip">إعداد</button>
         </div>
         <div class="setting-row">
           <span data-i18n="open_luci">إعدادات راوتر OpenWrt (LuCI)</span>
@@ -353,6 +368,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="/netglass/app.js?v=7"></script>
+  <script src="/netglass/app.js?v=8"></script>
 </body>
 </html>

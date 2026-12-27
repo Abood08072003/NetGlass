@@ -22,6 +22,7 @@ class AlertActionReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val prefs = NetGlassPrefs(context)
+                prefs.syncApiConfig()
                 val ok = runCatching {
                     NetGlassApi.saveRule(
                         prefs.routerHost,

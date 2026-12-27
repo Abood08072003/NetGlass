@@ -25,13 +25,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
@@ -42,6 +47,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.netglass.android.data.DeviceItem
 import com.netglass.android.data.NetGlassApi
+import com.netglass.android.ui.MainTab
 import com.netglass.android.ui.MainUiState
 import com.netglass.android.ui.MainViewModel
 import com.netglass.android.ui.components.StackedUsageBarChart
@@ -163,20 +170,82 @@ fun UsageScreen(ui: MainUiState, vm: MainViewModel) {
 
             if (ui.error != null) {
                 item(key = "error_banner", contentType = "banner") {
-                    Surface(
-                        color = pal.danger.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, pal.danger.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth().clickable { vm.refreshAll() },
-                    ) {
-                        Text(
-                            if (ar) "تعذّر الاتصال بـ ${NetGlassApi.ltr(ui.routerHost)} — اضغط لإعادة المحاولة"
-                            else "Cannot reach ${ui.routerHost} — tap to retry",
-                            color = pal.danger,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(12.dp),
-                        )
+                    if (summary == null) {
+                        // First-run global onboarding card for ANY OpenWrt router user
+                        Surface(
+                            color = pal.card,
+                            shape = cardShape,
+                            border = BorderStroke(1.dp, pal.accent.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(
+                                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(pal.accent.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Rounded.Router, contentDescription = null, tint = pal.accent, modifier = Modifier.size(21.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            if (ar) "مرحباً بك في NetGlass" else "Welcome to NetGlass",
+                                            color = pal.text,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp,
+                                        )
+                                        Text(
+                                            if (ar) "تعذّر الوصول إلى ${NetGlassApi.ltr(ui.routerHost)}. اختر خطوة للبدء:"
+                                            else "Could not reach ${ui.routerHost}. Choose a quick setup option:",
+                                            color = pal.textDim,
+                                            fontSize = 11.5.sp,
+                                        )
+                                    }
+                                    IconButton(onClick = { vm.refreshAll() }) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = pal.accent)
+                                    }
+                                }
+                                Button(
+                                    onClick = { vm.setShowInstaller(true) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = pal.accent, contentColor = pal.accentText),
+                                ) {
+                                    Text(
+                                        if (ar) "تثبيت محرك NetGlass على الراوتر (SSH)" else "Install NetGlass on Router (SSH)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.5.sp,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { vm.setTab(MainTab.SETTINGS) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Rounded.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Text(
+                                        if (ar) "  إعداد عنوان الراوتر أو Cloudflare عن بُعد" else "  Configure Router IP or Cloudflare Remote",
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = pal.danger.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, pal.danger.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth().clickable { vm.refreshAll() },
+                        ) {
+                            Text(
+                                if (ar) "تعذّر الاتصال بـ ${NetGlassApi.ltr(ui.routerHost)} — اضغط لإعادة المحاولة"
+                                else "Cannot reach ${ui.routerHost} — tap to retry",
+                                color = pal.danger,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
                     }
                 }
             }

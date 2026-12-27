@@ -2,6 +2,7 @@ package com.netglass.android.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.Locale
 
 class NetGlassPrefs(context: Context) {
     private val prefs: SharedPreferences =
@@ -11,12 +12,36 @@ class NetGlassPrefs(context: Context) {
         get() = prefs.getString("router_host", "192.168.1.1")?.trim().orEmpty().ifEmpty { "192.168.1.1" }
         set(value) = prefs.edit().putString("router_host", value.trim().ifEmpty { "192.168.1.1" }).apply()
 
+    var remoteUrl: String
+        get() = prefs.getString("remote_url", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("remote_url", value.trim()).apply()
+
+    var apiToken: String
+        get() = prefs.getString("api_token", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("api_token", value.trim()).apply()
+
+    var cfClientId: String
+        get() = prefs.getString("cf_client_id", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("cf_client_id", value.trim()).apply()
+
+    var cfClientSecret: String
+        get() = prefs.getString("cf_client_secret", "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString("cf_client_secret", value.trim()).apply()
+
+    var autoRemoteFallback: Boolean
+        get() = prefs.getBoolean("auto_remote_fallback", true)
+        set(value) = prefs.edit().putBoolean("auto_remote_fallback", value).apply()
+
     var themeId: String
         get() = prefs.getString("theme_id", "auto_system") ?: "auto_system"
         set(value) = prefs.edit().putString("theme_id", value).apply()
 
     var lang: String
-        get() = prefs.getString("lang", "ar") ?: "ar"
+        get() {
+            val saved = prefs.getString("lang", null)
+            if (saved == "ar" || saved == "en") return saved
+            return if (Locale.getDefault().language.equals("ar", ignoreCase = true)) "ar" else "en"
+        }
         set(value) = prefs.edit().putString("lang", value).apply()
 
     var refreshSec: Int
@@ -58,4 +83,14 @@ class NetGlassPrefs(context: Context) {
     var sshUser: String
         get() = prefs.getString("ssh_user", "root") ?: "root"
         set(value) = prefs.edit().putString("ssh_user", value.trim().ifEmpty { "root" }).apply()
+
+    fun syncApiConfig() {
+        NetGlassApi.configureAuth(
+            remoteUrl = remoteUrl,
+            apiToken = apiToken,
+            cfClientId = cfClientId,
+            cfClientSecret = cfClientSecret,
+            autoFallback = autoRemoteFallback,
+        )
+    }
 }

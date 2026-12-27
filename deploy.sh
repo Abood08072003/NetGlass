@@ -28,7 +28,7 @@ echo "==> Deploying NetGlass to ${ROUTER_USER}@${ROUTER_HOST} ..."
     mkdir -p /www/netglass /www/cgi-bin /usr/lib/netglass /etc/init.d
     tar -xof - -C /
     chown -R root:root /usr/lib/netglass /www/netglass /www/cgi-bin/netglass /etc/init.d/netglass
-    chmod 755 /www/cgi-bin/netglass /usr/lib/netglass/collector.lua /usr/lib/netglass/firewall.lua /usr/lib/netglass/fw4-hook.sh /etc/init.d/netglass /usr/lib/netglass /www/netglass
+    chmod 755 /www/cgi-bin/netglass /usr/lib/netglass/collector.lua /usr/lib/netglass/firewall.lua /usr/lib/netglass/fw4-hook.sh /usr/lib/netglass/cloud-sync.lua /etc/init.d/netglass /usr/lib/netglass /www/netglass
     chmod 644 /usr/lib/netglass/common.lua /www/netglass/*
     sync
     if command -v fw4 >/dev/null 2>&1; then

@@ -348,10 +348,15 @@
 
   const REFRESH_OPTIONS = [1, 3, 5, 10, 0];
   const savedRefresh = localStorage.getItem("ng_refresh_sec");
+  const defaultLang = (navigator.language || "").toLowerCase().startsWith("ar") ? "ar" : "en";
 
   const state = {
-    lang: localStorage.getItem("ng_lang") || "ar",
+    lang: localStorage.getItem("ng_lang") || defaultLang,
     theme: localStorage.getItem("ng_theme") || "aurora",
+    apiToken: localStorage.getItem("ng_api_token") || "",
+    pingTarget: localStorage.getItem("ng_ping_target") || "8.8.8.8",
+    wanPings: [],
+    lastPingTs: 0,
     refreshSec: savedRefresh !== null ? Number(savedRefresh) : 3,
     hideRouter: localStorage.getItem("ng_hide_router") !== "0",
     tab: "usage",
@@ -534,9 +539,51 @@
   // ==================== API CALLS ====================
   async function apiGet(params) {
     const qs = new URLSearchParams(params).toString();
-    const res = await fetch(API + "?" + qs, { cache: "no-store" });
+    const headers = {};
+    if (state.apiToken) headers["X-NetGlass-Token"] = state.apiToken;
+    const res = await fetch(API + "?" + qs, { cache: "no-store", headers });
+    if (res.status === 401) {
+      showToast(state.lang === "ar" ? "مطلوب رمز الحماية (API Token) في الإعدادات" : "API Token required (set in Settings)");
+      throw new Error("HTTP 401");
+    }
     if (!res.ok) throw new Error("HTTP " + res.status);
     return res.json();
+  }
+
+  async function loadWanPing(force) {
+    try {
+      const p = { action: "ping", target: state.pingTarget || "8.8.8.8" };
+      if (force) p.force = "1";
+      const data = await apiGet(p);
+      state.wanPings = data.wans || [];
+      state.lastPingTs = Date.now();
+      renderWanPingWidgets();
+      if (state.summary) renderNetworksTab(state.summary);
+    } catch (e) {
+      console.error("loadWanPing error:", e);
+    }
+  }
+
+  function pingBadgeMeta(wp) {
+    if (!wp) return { cls: "ping-dim", text: "..." };
+    if (!wp.up) return { cls: "ping-bad", text: state.lang === "ar" ? "مفصول" : "DOWN" };
+    if (wp.status !== "ok") return { cls: "ping-bad", text: state.lang === "ar" ? "لا استجابة" : "Timeout" };
+    const ms = Number(wp.avg_ms || 0);
+    const cls = ms < 60 ? "ping-good" : (ms < 140 ? "ping-mid" : "ping-bad");
+    return { cls, text: `${ms >= 100 ? ms.toFixed(0) : ms.toFixed(1)} ms` };
+  }
+
+  function renderWanPingWidgets() {
+    const strip = $("live-ping-strip");
+    if (!strip) return;
+    if (!state.wanPings || state.wanPings.length === 0) {
+      strip.innerHTML = "";
+      return;
+    }
+    strip.innerHTML = state.wanPings.map((wp) => {
+      const m = pingBadgeMeta(wp);
+      return `<div class="live-ping-item ${m.cls}"><span>${esc(wp.name)}</span><strong dir="ltr">${esc(m.text)}</strong></div>`;
+    }).join("");
   }
 
   async function loadSummary() {
@@ -931,23 +978,31 @@
         </div>`;
     }).join("");
 
-    // WAN uplinks
-    const wans = nets.wans ? Object.values(nets.wans) : [];
-    $("wan-cards").innerHTML = wans.map((w) => `
+    // WAN uplinks + real-time WAN Ping
+    const pingByWan = {};
+    (state.wanPings || []).forEach((p) => { pingByWan[p.name] = p; });
+    const wans = (state.wanPings && state.wanPings.length > 0)
+      ? state.wanPings
+      : (nets.wans ? Object.values(nets.wans) : []);
+    $("wan-cards").innerHTML = wans.map((w) => {
+      const wp = pingByWan[w.name] || (w.avg_ms !== undefined ? w : null);
+      const pm = pingBadgeMeta(wp);
+      const rangeTxt = (wp && wp.status === "ok")
+        ? `min ${Number(wp.min_ms || 0).toFixed(1)} / max ${Number(wp.max_ms || 0).toFixed(1)} ms`
+        : "";
+      return `
       <div class="net-card" style="cursor:default">
         <div class="net-card-head">
           <span class="net-card-title">⚡ ${esc(w.name)}</span>
+          <span class="ping-pill ${pm.cls}" dir="ltr">${esc(pm.text)}</span>
+        </div>
+        <div class="net-card-sub" style="margin-bottom:4px;">
           <span class="net-chip ${w.up ? "sig" : ""}">${w.up ? "UP" : "DOWN"}</span>
+          <span class="net-chip ip-chip">${esc(w.ip || w.device || "")}</span>
         </div>
-        <div class="net-card-sub" style="margin-bottom:6px;">
-          <span class="net-chip ip-chip">${esc(w.device || "")}</span>
-        </div>
-        <div class="net-card-sub" style="direction:ltr;">
-          <span class="speed-dl">↓ ${esc(fmtSpeed(w.rx_bps || 0))}</span>
-          <span class="speed-ul">↑ ${esc(fmtSpeed(w.tx_bps || 0))}</span>
-        </div>
-      </div>`
-    ).join("");
+        ${rangeTxt ? `<div class="net-card-sub" style="direction:ltr;font-size:11px;opacity:.8;">${esc(rangeTxt)}</div>` : ""}
+      </div>`;
+    }).join("");
 
     document.querySelectorAll("[data-jump-net]").forEach((card) => {
       card.addEventListener("click", () => {
@@ -2396,6 +2451,37 @@
       if (e.target === $("range-modal")) closeRangeModal(false);
     });
 
+    const btnPingRef = $("btn-ping-refresh");
+    if (btnPingRef) btnPingRef.addEventListener("click", () => loadWanPing(true));
+    document.querySelectorAll("[data-ping-target]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.pingTarget === state.pingTarget);
+      btn.addEventListener("click", () => {
+        state.pingTarget = btn.dataset.pingTarget;
+        localStorage.setItem("ng_ping_target", state.pingTarget);
+        document.querySelectorAll("[data-ping-target]").forEach((b) =>
+          b.classList.toggle("active", b.dataset.pingTarget === state.pingTarget)
+        );
+        loadWanPing(true);
+      });
+    });
+    const btnTok = $("btn-api-token");
+    if (btnTok) {
+      btnTok.textContent = state.apiToken ? "✓" : (state.lang === "ar" ? "إعداد" : "Set");
+      btnTok.addEventListener("click", () => {
+        const msg = state.lang === "ar"
+          ? "أدخل رمز الحماية (API Token) أو اتركه فارغاً للمسح:"
+          : "Enter NetGlass API Token (leave empty to clear):";
+        const val = window.prompt(msg, state.apiToken || "");
+        if (val !== null) {
+          state.apiToken = val.trim();
+          if (state.apiToken) localStorage.setItem("ng_api_token", state.apiToken);
+          else localStorage.removeItem("ng_api_token");
+          btnTok.textContent = state.apiToken ? "✓" : (state.lang === "ar" ? "إعداد" : "Set");
+          showToast(t("saved"));
+        }
+      });
+    }
+
     $("btn-modal-close").addEventListener("click", closeModal);
     $("device-modal").addEventListener("click", (e) => {
       if (e.target === $("device-modal")) closeModal();
@@ -2615,6 +2701,10 @@
           && (Date.now() - state.lastSummaryTs >= summaryIntervalMs - 150)) {
         tasks.push(loadSummary());
       }
+      if ((state.tab === "networks" || state.tab === "live")
+          && (Date.now() - state.lastPingTs >= 12000)) {
+        tasks.push(loadWanPing(false));
+      }
       await Promise.all(tasks);
     }
     if (state.refreshSec > 0) {
@@ -2635,7 +2725,7 @@
   applyTheme(state.theme);
   applyLang();
   bindEvents();
-  Promise.all([loadSummary(), loadLive()]).finally(() => {
+  Promise.all([loadSummary(), loadLive(), loadWanPing(false)]).finally(() => {
     restartAutoRefresh(false);
   });
 })();

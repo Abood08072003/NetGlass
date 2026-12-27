@@ -84,13 +84,13 @@ fun deviceIconVector(icon: String): ImageVector = when (icon) {
 }
 
 private val DEVICE_ICON_OPTIONS = listOf(
-    "phone" to "هاتف",
-    "laptop" to "لابتوب",
-    "tv" to "تلفاز",
-    "tablet" to "تابلت",
-    "iot" to "ذكي",
-    "router" to "راوتر",
-    "device" to "جهاز",
+    Triple("phone", "هاتف", "Phone"),
+    Triple("laptop", "لابتوب", "Laptop"),
+    Triple("tv", "تلفاز", "TV"),
+    Triple("tablet", "تابلت", "Tablet"),
+    Triple("iot", "ذكي", "IoT"),
+    Triple("router", "راوتر", "Router"),
+    Triple("device", "جهاز", "Device"),
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -172,7 +172,7 @@ fun DeviceDetailSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(device.name, color = pal.text, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(device.name, color = pal.text, fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         IconButton(onClick = { showEditName = !showEditName }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Rounded.Edit, contentDescription = null, tint = pal.accent, modifier = Modifier.size(16.dp))
                         }
@@ -215,12 +215,12 @@ fun DeviceDetailSheet(
                             label = { Text(if (ar) "اسم الجهاز" else "Device Name") },
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            DEVICE_ICON_OPTIONS.forEach { (key, lbl) ->
+                            DEVICE_ICON_OPTIONS.forEach { (key, lblAr, lblEn) ->
                                 FilterChip(
                                     selected = editIcon == key,
                                     onClick = { editIcon = key },
                                     leadingIcon = { Icon(deviceIconVector(key), contentDescription = null, modifier = Modifier.size(16.dp)) },
-                                    label = { Text(lbl, fontSize = 11.sp) },
+                                    label = { Text(if (ar) lblAr else lblEn, fontSize = 11.sp) },
                                 )
                             }
                         }
