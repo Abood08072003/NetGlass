@@ -1,6 +1,7 @@
 #!/usr/bin/lua
--- NetGlass Optional Cloudflare Worker Sync Helper (~2.5 KB, zero overhead when /etc/netglass/cloud.json is absent)
--- Syncs live router snapshots to a user's private Cloudflare Worker and applies queued remote commands.
+-- NetGlass On-Demand Cloud Sync Helper (Netlify Blobs & Cloudflare Workers compatible)
+-- Sends only a tiny ~100B GET /api/wake probe when idle (zero 20KB snapshot uploads!).
+-- Automatically wakes up and pushes snapshots (~12s cadence) ONLY while an external client is viewing NetGlass.
 
 package.path = "/usr/lib/netglass/?.lua;" .. package.path
 
@@ -15,7 +16,7 @@ if type(cfg) ~= "table" or cfg.enabled ~= true then
 end
 
 local worker_url = (cfg.worker_url or ""):gsub("/+$", "")
-local token = cfg.token or ""
+local token = (cfg.token or ""):gsub("^%s+", ""):gsub("%s+$", "")
 if not worker_url:match("^https://[a-zA-Z0-9%.%-_/:]+$") or #token < 8 then
     os.exit(0)
 end
@@ -24,13 +25,48 @@ end
 local LOCK_FILE = "/tmp/netglass/cloud_sync.lock"
 fs.mkdirr("/tmp/netglass")
 local st = fs.stat(LOCK_FILE)
-if st and (os.time() - (st.mtime or 0)) < 50 then
+if st and (os.time() - (st.mtime or 0)) < 55 then
     os.exit(0)
 end
 C.write_file_atomic(LOCK_FILE, tostring(os.time()))
 
 local function cleanup()
     pcall(fs.unlink, LOCK_FILE)
+end
+
+local safe_tok = token:gsub("'", "")
+local has_curl = (os.execute("command -v curl >/dev/null 2>&1") == 0)
+
+local function http_get(url, out_file)
+    local cmd
+    if has_curl then
+        cmd = string.format(
+            "curl -fsS --max-time 8 -H 'X-NetGlass-Token: %s' '%s' -o '%s' 2>/dev/null",
+            safe_tok, url, out_file
+        )
+    else
+        cmd = string.format(
+            "uclient-fetch -q -T 8 --header='X-NetGlass-Token: %s' -O '%s' '%s' 2>/dev/null",
+            safe_tok, out_file, url
+        )
+    end
+    return os.execute(cmd) == 0
+end
+
+local function http_post(url, body_file, out_file)
+    local cmd
+    if has_curl then
+        cmd = string.format(
+            "curl -fsS --max-time 12 -X POST '%s' -H 'Content-Type: application/json' -H 'X-NetGlass-Token: %s' --data-binary '@%s' -o '%s' 2>/dev/null",
+            url, safe_tok, body_file, out_file
+        )
+    else
+        cmd = string.format(
+            "uclient-fetch -q -T 12 --header='Content-Type: application/json' --header='X-NetGlass-Token: %s' --post-file='%s' -O '%s' '%s' 2>/dev/null",
+            safe_tok, body_file, out_file, url
+        )
+    end
+    return os.execute(cmd) == 0
 end
 
 local function fetch_local(qs)
@@ -42,49 +78,11 @@ local function fetch_local(qs)
     return jsonc.parse(raw)
 end
 
-local payload = {
-    summary = fetch_local("action=summary&period=day&net=all"),
-    live = fetch_local("action=live"),
-    rules = fetch_local("action=rules"),
-    ping = fetch_local("action=ping"),
-    alerts = fetch_local("action=alerts"),
-}
-
--- Skip push if local API returned nothing (e.g., mid-boot)
-if not payload.live and not payload.summary then
-    cleanup()
-    os.exit(0)
-end
-
-local body_file = "/tmp/netglass/cloud_sync_body.json"
-local resp_file = "/tmp/netglass/cloud_sync_resp.json"
-C.write_json(body_file, payload)
-
-local safe_tok = token:gsub("'", "")
-local has_curl = (os.execute("command -v curl >/dev/null 2>&1") == 0)
-local cmd
-if has_curl then
-    cmd = string.format(
-        "curl -fsS --max-time 12 -X POST '%s/api/sync' -H 'Content-Type: application/json' -H 'X-NetGlass-Token: %s' --data-binary '@%s' -o '%s' 2>/dev/null",
-        worker_url, safe_tok, body_file, resp_file
-    )
-else
-    cmd = string.format(
-        "uclient-fetch -q -T 12 --header='Content-Type: application/json' --header='X-NetGlass-Token: %s' --post-file='%s' -O '%s' '%s/api/sync' 2>/dev/null",
-        safe_tok, body_file, resp_file, worker_url
-    )
-end
-
-if os.execute(cmd) ~= 0 then
-    cleanup()
-    os.exit(1)
-end
-
-local resp = C.read_json(resp_file)
-if type(resp) == "table" and type(resp.commands) == "table" then
+local function apply_commands(commands)
+    if type(commands) ~= "table" or #commands == 0 then return end
     local local_tok = (C.read_file("/etc/netglass/auth.token") or ""):gsub("^%s+", ""):gsub("%s+$", "")
     local safe_ltok = local_tok:gsub("'", "")
-    for _, c in ipairs(resp.commands) do
+    for _, c in ipairs(commands) do
         if type(c) == "table" and type(c.action) == "string" and c.action:match("^[a-z_]+$") then
             local parts = { "action=" .. c.action }
             if type(c.params) == "table" then
@@ -107,6 +105,62 @@ if type(resp) == "table" and type(resp.commands) == "table" then
             end
         end
     end
+end
+
+local body_file = "/tmp/netglass/cloud_sync_body.json"
+local resp_file = "/tmp/netglass/cloud_sync_resp.json"
+local wake_file = "/tmp/netglass/cloud_wake.json"
+
+local function do_sync()
+    local payload = {
+        summary = fetch_local("action=summary&period=day&net=all"),
+        live = fetch_local("action=live"),
+        rules = fetch_local("action=rules"),
+        ping = fetch_local("action=ping"),
+        alerts = fetch_local("action=alerts"),
+    }
+    if not payload.live and not payload.summary then
+        return nil
+    end
+    C.write_json(body_file, payload)
+    if not http_post(worker_url .. "/api/sync", body_file, resp_file) then
+        return nil
+    end
+    local resp = C.read_json(resp_file)
+    if type(resp) == "table" then
+        apply_commands(resp.commands)
+    end
+    return resp
+end
+
+-- Step 1: Tiny On-Demand wake probe (does NOT upload 20 KB when idle!)
+if not http_get(worker_url .. "/api/wake", wake_file) then
+    cleanup()
+    os.exit(1)
+end
+
+local wake = C.read_json(wake_file)
+if type(wake) ~= "table" then
+    cleanup()
+    os.exit(0)
+end
+
+if wake.active ~= true and wake.has_commands ~= true and wake.need_initial ~= true then
+    cleanup()
+    os.exit(0)
+end
+
+-- Step 2: Awake (or initial seed / pending commands) -> push snapshot immediately
+local start_ts = os.time()
+local resp = do_sync()
+
+-- Step 3: While remote client remains active, push fast ~12s live updates within this cron minute
+local loops = 0
+while type(resp) == "table" and resp.active == true and loops < 4 and (os.time() - start_ts) < 42 do
+    os.execute("sleep 12")
+    C.write_file_atomic(LOCK_FILE, tostring(os.time()))
+    resp = do_sync()
+    loops = loops + 1
 end
 
 cleanup()

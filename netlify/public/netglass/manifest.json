@@ -1,0 +1,19 @@
+{
+  "name": "NetGlass — OpenWrt Network Monitor",
+  "short_name": "NetGlass",
+  "description": "Real-time per-device traffic, WAN ping, speed limits, and parental control for OpenWrt routers",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#06080e",
+  "theme_color": "#06080e",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/netglass/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
