@@ -123,8 +123,8 @@ export default async function handler(request: Request, _context: Context): Prom
     return json({
       ok: true,
       service: "netglass-netlify-relay",
-      version: "2.0-ondemand",
-      storage: "netlify-blobs",
+      version: "2.1-ondemand-strong",
+      storage: "netlify-blobs-strong",
       on_demand: true,
       secret_set: secret.length >= 8,
     });
@@ -144,7 +144,7 @@ export default async function handler(request: Request, _context: Context): Prom
     return json({ error: "unauthorized", auth_required: true }, 401);
   }
 
-  const store = getStore("netglass-relay");
+  const store = getStore({ name: "netglass-relay", consistency: "strong" });
   const now = Math.floor(Date.now() / 1000);
 
   // 3. Router On-Demand Wake Probe (1 tiny blob read when idle -> zero 20KB upload!)
