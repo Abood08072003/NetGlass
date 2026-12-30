@@ -265,12 +265,32 @@ data class AppCatalogItem(
 )
 
 @Immutable
+data class OnlineRandomMac(
+    val mac: String,
+    val name: String,
+    val ssid: String,
+    val network: String,
+)
+
+@Immutable
+data class RandomMacGuardStatus(
+    val enabled: Boolean = false,
+    val network: String = "all",
+    val updatedAt: Long = 0L,
+    val daemonRunning: Boolean = false,
+    val onlineRandomCount: Int = 0,
+    val onlineRandomMacs: List<OnlineRandomMac> = emptyList(),
+    val kickedTotal: Int = 0,
+)
+
+@Immutable
 data class RulesResponse(
     val blocks: List<ControlRule>,
     val dynamicState: Map<String, DynamicRuleState>,
     val availNets: List<AvailNet>,
     val hasString: Boolean,
     val appCatalog: List<AppCatalogItem>,
+    val randomMacGuard: RandomMacGuardStatus = RandomMacGuardStatus(),
 )
 
 @Immutable

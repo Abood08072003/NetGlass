@@ -594,13 +594,52 @@ object NetGlassApi {
 
     suspend fun getRules(host: String): RulesResponse {
         val j = getJson(host, mapOf("action" to "rules"))
+        val gObj = j.optJSONObject("random_mac_guard")
+        val onlineRand = mutableListOf<OnlineRandomMac>()
+        gObj?.optJSONArray("online_random_macs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                onlineRand.add(
+                    OnlineRandomMac(
+                        mac = o.optString("mac"),
+                        name = o.optString("name").ifEmpty { o.optString("mac").uppercase() },
+                        ssid = o.optString("ssid"),
+                        network = o.optString("network"),
+                    )
+                )
+            }
+        }
+        val guard = if (gObj != null) {
+            RandomMacGuardStatus(
+                enabled = gObj.optBoolean("enabled", false),
+                network = gObj.optString("network", "all").ifEmpty { "all" },
+                updatedAt = gObj.optLong("updated_at", 0L),
+                daemonRunning = gObj.optBoolean("daemon_running", false),
+                onlineRandomCount = gObj.optInt("online_random_count", onlineRand.size),
+                onlineRandomMacs = onlineRand,
+                kickedTotal = gObj.optInt("kicked_total", 0),
+            )
+        } else RandomMacGuardStatus()
         return RulesResponse(
             blocks = parseControlRules(j.optJSONArray("blocks")),
             dynamicState = parseDynamicState(j.optJSONObject("dynamic_state")),
             availNets = parseAvailNets(j.optJSONArray("avail_nets")),
             hasString = j.optBoolean("has_string", false),
             appCatalog = parseAppCatalog(j.optJSONArray("app_catalog")),
+            randomMacGuard = guard,
         )
+    }
+
+    suspend fun setRandomMacGuard(host: String, enabled: Boolean, network: String): Pair<Boolean, Int> {
+        val j = getJson(
+            host,
+            mapOf(
+                "action" to "set_random_mac_guard",
+                "enabled" to if (enabled) "1" else "0",
+                "network" to network.ifEmpty { "all" },
+            ),
+        )
+        return j.optBoolean("ok", false) to j.optInt("kicked_now", 0)
     }
 
     suspend fun saveRule(host: String, params: Map<String, String>): Boolean {

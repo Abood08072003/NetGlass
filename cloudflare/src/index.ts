@@ -60,6 +60,7 @@ const MUTATING_ACTIONS = new Set([
   "save_rule",
   "toggle_rule",
   "delete_rule",
+  "set_random_mac_guard",
   "kick",
   "rename",
   "merge",

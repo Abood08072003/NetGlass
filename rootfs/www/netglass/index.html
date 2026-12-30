@@ -12,7 +12,7 @@
   <title>NetGlass — OpenWrt Network Monitor</title>
   <link rel="manifest" href="/netglass/manifest.json">
   <link rel="icon" type="image/svg+xml" href="/netglass/icon.svg">
-  <link rel="stylesheet" href="/netglass/style.css?v=9">
+  <link rel="stylesheet" href="/netglass/style.css?v=10">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -257,6 +257,7 @@
         <button type="button" id="btn-add-rule" class="btn-add-rule-main" data-i18n="add_rule_btn">＋ إضافة قاعدة تحكم</button>
         <div class="rules-hero-sub" data-i18n="rules_tip_multi">أضف قاعدة واحدة لعدة أجهزة دفعة واحدة، أو اضغط على أي جهاز في تبويب «الاستهلاك».</div>
       </div>
+      <div id="random-mac-guard-card" class="rm-guard-card"></div>
       <section class="section-head">
         <span data-i18n="active_rules_title">قواعد التحكم النشطة</span>
         <span id="rules-count" class="muted-badge">0</span>
@@ -368,6 +369,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
 
-  <script src="/netglass/app.js?v=9"></script>
+  <script src="/netglass/app.js?v=10"></script>
 </body>
 </html>

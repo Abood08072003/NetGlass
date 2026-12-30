@@ -119,6 +119,16 @@
       al_new_device: "جهاز جديد اتصل بالشبكة",
       al_quota_exceeded: "تجاوز حد الاستهلاك",
       al_schedule_active: "بدء فترة الحجب المجدول",
+      al_random_mac_kicked: "طرد جهاز MAC عشوائي",
+      rm_guard_title: "منع MAC العشوائي (طرد دائم من الواي فاي)",
+      rm_guard_desc: "يرفض ويطرد تلقائياً أي جهاز يتصل بعنوان MAC عشوائي/خاص حتى يبدّل هاتفه إلى MAC الحقيقي.",
+      rm_guard_on: "مفعّل 🚫",
+      rm_guard_off: "متوقف",
+      rm_guard_online: "متصل عشوائي الآن",
+      rm_guard_kicked: "مطرود",
+      rm_guard_saved_on: "تم تفعيل طرد MAC العشوائي بنجاح",
+      rm_guard_saved_off: "تم إيقاف منع MAC العشوائي",
+      rm_guard_confirm: "يوجد حالياً {n} جهاز متصل بـ MAC عشوائي ({list}). سيتم طردها من الواي فاي فوراً — هل تريد المتابعة؟",
       al_low_storage: "تحذير: مساحة ذاكرة الراوتر ممتلئة تقريباً — يُنصح بتركيب فلاشة USB",
       quota_exceeded_lbl: "تجاوز الحد",
       sched_enforced_lbl: "محجوب الآن",
@@ -277,6 +287,16 @@
       al_new_device: "New device joined network",
       al_quota_exceeded: "Data quota exceeded",
       al_schedule_active: "Scheduled block activated",
+      al_random_mac_kicked: "Randomized MAC kicked",
+      rm_guard_title: "Block Randomized MACs (Permanent Wi-Fi Kick)",
+      rm_guard_desc: "Automatically rejects & kicks any Wi-Fi client using a Private/Randomized MAC until it uses its real hardware MAC.",
+      rm_guard_on: "Active 🚫",
+      rm_guard_off: "Off",
+      rm_guard_online: "random MAC online",
+      rm_guard_kicked: "kicked",
+      rm_guard_saved_on: "Randomized MAC Wi-Fi guard enabled",
+      rm_guard_saved_off: "Randomized MAC Wi-Fi guard disabled",
+      rm_guard_confirm: "{n} device(s) currently connected with a randomized MAC ({list}) will be kicked immediately. Continue?",
       al_low_storage: "Warning: Router flash storage nearly full — consider plugging in a USB drive",
       quota_exceeded_lbl: "Exceeded",
       sched_enforced_lbl: "Blocking now",
@@ -1813,7 +1833,87 @@
     } catch (e) { console.error("loadRules error:", e); }
   }
 
+  function renderRandomMacGuard(data) {
+    const card = $("random-mac-guard-card");
+    if (!card || !data) return;
+    const g = data.random_mac_guard || { enabled: false, network: "all", online_random_count: 0, online_random_macs: [], kicked_total: 0 };
+    const enabled = g.enabled === true;
+    const curNet = g.network || "all";
+    const availNets = data.avail_nets || [];
+    const onlineRand = g.online_random_macs || [];
+    const affectedRand = curNet === "all" ? onlineRand : onlineRand.filter((x) => x.network === curNet);
+
+    card.className = "rm-guard-card" + (enabled ? " active" : "");
+    const netOptions = [
+      `<option value="all"${curNet === "all" ? " selected" : ""}>${esc(t("all_nets"))}</option>`,
+      ...availNets.map((n) => `<option value="${esc(n.name)}"${curNet === n.name ? " selected" : ""}>${esc(n.label || n.name)}</option>`),
+    ].join("");
+
+    const metaChips = [];
+    if (enabled) {
+      metaChips.push(`<span class="net-chip" style="border-color:rgba(239,68,68,0.45);color:#f87171;">🛡️ ${esc(g.daemon_running ? "Real-Time" : "Active")}</span>`);
+    }
+    if ((g.kicked_total || 0) > 0) {
+      metaChips.push(`<span class="net-chip">🚫 ${Number(g.kicked_total)} ${esc(t("rm_guard_kicked"))}</span>`);
+    }
+    if (affectedRand.length > 0) {
+      metaChips.push(`<span class="net-chip rand-chip">🎲 ${affectedRand.length} ${esc(t("rm_guard_online"))}</span>`);
+    }
+
+    card.innerHTML = `
+      <div class="rm-guard-head">
+        <div class="rm-guard-title">🎲 ${esc(t("rm_guard_title"))}</div>
+        <button type="button" id="btn-rm-guard-toggle" class="rm-guard-btn${enabled ? " on" : ""}">${esc(enabled ? t("rm_guard_on") : t("rm_guard_off"))}</button>
+      </div>
+      <div class="rm-guard-desc">${esc(t("rm_guard_desc"))}</div>
+      <div class="rm-guard-controls">
+        <select id="sel-rm-guard-net" class="glass-select">${netOptions}</select>
+      </div>
+      ${metaChips.length ? `<div class="rm-guard-meta">${metaChips.join("")}</div>` : ""}
+    `;
+
+    const applyGuard = async (nextEnabled, nextNet) => {
+      if (nextEnabled) {
+        const hits = nextNet === "all" ? onlineRand : onlineRand.filter((x) => x.network === nextNet);
+        if (hits.length > 0) {
+          const listStr = hits.slice(0, 4).map((x) => x.name || x.mac).join(", ");
+          const msg = t("rm_guard_confirm").replace("{n}", String(hits.length)).replace("{list}", listStr);
+          if (!window.confirm(msg)) {
+            renderRandomMacGuard(state.rulesData);
+            return;
+          }
+        }
+      }
+      try {
+        const res = await apiGet({
+          action: "set_random_mac_guard",
+          enabled: nextEnabled ? "1" : "0",
+          network: nextNet || "all",
+        });
+        if (res && res.ok) {
+          showToast(nextEnabled ? t("rm_guard_saved_on") : t("rm_guard_saved_off"));
+          await loadRules();
+          loadSummary();
+        }
+      } catch (e) {
+        showToast("Error: " + (e.message || e));
+      }
+    };
+
+    const btn = $("btn-rm-guard-toggle");
+    const sel = $("sel-rm-guard-net");
+    if (btn) btn.addEventListener("click", () => applyGuard(!enabled, sel ? sel.value : curNet));
+    if (sel) sel.addEventListener("change", () => {
+      if (enabled) applyGuard(true, sel.value);
+      else if (state.rulesData && state.rulesData.random_mac_guard) {
+        state.rulesData.random_mac_guard.network = sel.value;
+        renderRandomMacGuard(state.rulesData);
+      }
+    });
+  }
+
   function renderRulesTab(data) {
+    renderRandomMacGuard(data);
     const listEl = $("rules-list");
     if (!listEl || !data) return;
     const blocks = data.blocks || [];
@@ -2268,6 +2368,10 @@
         icon = "⏰";
         title = `${t("al_schedule_active")}: ${a.name || a.mac || ""}`;
         sub = `${a.window || ""} • ${a.network || "all"}`;
+      } else if (a.type === "random_mac_kicked") {
+        icon = "🎲";
+        title = `${t("al_random_mac_kicked")}: ${a.name || a.mac || ""}`;
+        sub = [a.ssid ? `📶 ${a.ssid}` : "", a.network || "all", a.mac ? a.mac.toUpperCase() : ""].filter(Boolean).join(" • ");
       } else if (a.type === "low_storage") {
         icon = "💾";
         title = t("al_low_storage");

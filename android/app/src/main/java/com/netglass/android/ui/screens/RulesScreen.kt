@@ -27,7 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -56,9 +58,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.netglass.android.data.AvailNet
 import com.netglass.android.data.ControlRule
 import com.netglass.android.data.DynamicRuleState
 import com.netglass.android.data.NetGlassApi
+import com.netglass.android.data.RandomMacGuardStatus
 import com.netglass.android.ui.MainUiState
 import com.netglass.android.ui.MainViewModel
 import com.netglass.android.ui.theme.LocalNetGlassPalette
@@ -96,6 +100,15 @@ fun RulesScreen(ui: MainUiState, vm: MainViewModel) {
                     fontSize = 14.5.sp,
                 )
             }
+        }
+
+        item {
+            RandomMacGuardCard(
+                guard = ui.rules?.randomMacGuard ?: RandomMacGuardStatus(),
+                availNets = ui.rules?.availNets.orEmpty(),
+                ar = ar,
+                onApply = { enabled, net -> vm.setRandomMacGuard(enabled, net) },
+            )
         }
 
         // Quick type filter chips (matching Stitch Control Rules screen)
@@ -185,6 +198,180 @@ fun RulesScreen(ui: MainUiState, vm: MainViewModel) {
             ar = ar,
             onDismiss = { vm.setShowAddRule(false) },
             onSubmit = { params -> vm.saveRule(params) { vm.setShowAddRule(false) } },
+        )
+    }
+}
+
+@Composable
+private fun RandomMacGuardCard(
+    guard: RandomMacGuardStatus,
+    availNets: List<AvailNet>,
+    ar: Boolean,
+    onApply: (Boolean, String) -> Unit,
+) {
+    val pal = LocalNetGlassPalette.current
+    var selectedNet by remember(guard.network) { mutableStateOf(guard.network.ifEmpty { "all" }) }
+    var pendingConfirm by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    val affected = remember(guard.onlineRandomMacs, selectedNet) {
+        if (selectedNet == "all") guard.onlineRandomMacs
+        else guard.onlineRandomMacs.filter { it.network == selectedNet }
+    }
+
+    fun requestApply(nextEnabled: Boolean, nextNet: String) {
+        if (nextEnabled) {
+            val hits = if (nextNet == "all") guard.onlineRandomMacs else guard.onlineRandomMacs.filter { it.network == nextNet }
+            if (hits.isNotEmpty()) {
+                pendingConfirm = nextEnabled to nextNet
+                return
+            }
+        }
+        onApply(nextEnabled, nextNet)
+    }
+
+    Surface(
+        color = pal.card,
+        shape = RoundedCornerShape(pal.cardRadiusDp.dp),
+        border = BorderStroke(1.dp, if (guard.enabled) pal.danger.copy(alpha = 0.55f) else pal.cardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                    Text(
+                        if (ar) "🎲 منع MAC العشوائي (طرد دائم من الواي فاي)" else "🎲 Block Randomized MACs (Wi-Fi Kick)",
+                        color = pal.text,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                    )
+                    Text(
+                        if (ar) "يرفض ويطرد تلقائياً أي جهاز بـ MAC عشوائي حتى يستخدم MAC الهاتف الحقيقي."
+                        else "Rejects & kicks any Wi-Fi client using a Private/Randomized MAC until it switches to real MAC.",
+                        color = pal.textDim,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                    )
+                }
+                Switch(
+                    checked = guard.enabled,
+                    onCheckedChange = { checked -> requestApply(checked, selectedNet) },
+                )
+            }
+
+            // Target network chips
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val netItems = buildList {
+                    add("all" to (if (ar) "كل الشبكات" else "All Networks"))
+                    availNets.forEach { n -> add(n.name to (n.label.ifEmpty { n.name })) }
+                }
+                netItems.forEach { (k, lbl) ->
+                    val sel = selectedNet == k
+                    FilterChip(
+                        selected = sel,
+                        onClick = {
+                            selectedNet = k
+                            if (guard.enabled) requestApply(true, k)
+                        },
+                        label = { Text(lbl, fontSize = 11.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = (if (guard.enabled) pal.danger else pal.dlColor).copy(alpha = 0.2f),
+                            selectedLabelColor = if (guard.enabled) pal.danger else pal.accent,
+                        ),
+                    )
+                }
+            }
+
+            // Live status badges
+            if (guard.enabled || guard.kickedTotal > 0 || affected.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (guard.enabled) {
+                        Surface(
+                            color = pal.danger.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(1.dp, pal.danger.copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                if (guard.daemonRunning) (if (ar) "🛡️ حماية فورية نشطة" else "🛡️ Real-Time Guard")
+                                else (if (ar) "🛡️ مفعّل" else "🛡️ Active"),
+                                color = pal.danger,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    if (guard.kickedTotal > 0) {
+                        Surface(
+                            color = pal.card,
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(1.dp, pal.cardBorder),
+                        ) {
+                            Text(
+                                if (ar) "🚫 مطرود: ${guard.kickedTotal}" else "🚫 Kicked: ${guard.kickedTotal}",
+                                color = pal.textDim,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    if (affected.isNotEmpty()) {
+                        Surface(
+                            color = pal.amber.copy(alpha = 0.15f),
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(1.dp, pal.amber.copy(alpha = 0.45f)),
+                        ) {
+                            Text(
+                                if (ar) "🎲 ${affected.size} عشوائي متصل الآن" else "🎲 ${affected.size} random online",
+                                color = pal.amber,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingConfirm?.let { (nextEnabled, nextNet) ->
+        val hits = if (nextNet == "all") guard.onlineRandomMacs else guard.onlineRandomMacs.filter { it.network == nextNet }
+        val names = hits.take(4).joinToString(", ") { it.name.ifEmpty { it.mac.uppercase() } }
+        AlertDialog(
+            onDismissRequest = { pendingConfirm = null },
+            title = { Text(if (ar) "تأكيد طرد أجهزة MAC العشوائي" else "Confirm Randomized MAC Kick", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    if (ar) "يوجد حالياً ${hits.size} جهاز متصل بـ MAC عشوائي ($names). سيتم طردها من الواي فاي فوراً — هل تريد المتابعة؟"
+                    else "${hits.size} device(s) currently connected with a randomized MAC ($names) will be kicked from Wi-Fi immediately. Continue?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingConfirm = null
+                    onApply(nextEnabled, nextNet)
+                }) {
+                    Text(if (ar) "تفعيل وطرد" else "Enable & Kick", color = pal.danger, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingConfirm = null }) {
+                    Text(if (ar) "إلغاء" else "Cancel")
+                }
+            },
         )
     }
 }

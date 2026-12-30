@@ -1260,11 +1260,43 @@ local function handle_unmerge(params)
     send_json({ ok = ok, mac = mac })
 end
 
--- List all control rules + live quota/schedule status + app catalog + available networks
+-- List all control rules + live quota/schedule status + app catalog + available networks + random MAC guard
+local function build_random_mac_guard_status(rules_doc, topo, online_wifi, hosts, aliases)
+    local g = FW.get_random_mac_guard(rules_doc)
+    local mstats = C.read_json(C.TMP_DIR .. "/macguard_stats.json") or {}
+    local now = os.time()
+    local daemon_running = (mstats.running == true) and ((now - (tonumber(mstats.ts) or 0)) < 35)
+    local online_random = {}
+    for mac, w in pairs(online_wifi or {}) do
+        if C.is_random_mac(mac) then
+            local a = aliases and aliases[mac]
+            local dname = (type(a) == "table" and a.name) or (hosts and hosts[mac]) or mac:upper()
+            table.insert(online_random, {
+                mac = mac,
+                name = dname,
+                ssid = w.ssid or "",
+                network = w.network or "",
+            })
+        end
+    end
+    table.sort(online_random, function(a, b) return a.mac < b.mac end)
+    return {
+        enabled = g.enabled,
+        network = g.network,
+        updated_at = g.updated_at,
+        daemon_running = daemon_running,
+        online_random_count = #online_random,
+        online_random_macs = online_random,
+        kicked_total = tonumber(mstats.kicked_total) or 0,
+    }
+end
+
 local function handle_rules()
     local rules_doc = FW.load_rules()
     local dyn_state = FW.evaluate_dynamic_rules(false)
     local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local hosts, aliases = C.get_hostnames_and_aliases()
     local avail_nets = {}
     for name, n in pairs(topo.lan_nets) do
         table.insert(avail_nets, { name = name, label = n.label, short_label = n.short_label })
@@ -1276,6 +1308,43 @@ local function handle_rules()
         app_catalog = FW.APP_CATALOG,
         avail_nets = avail_nets,
         has_string = FW.has_string_match(),
+        random_mac_guard = build_random_mac_guard_status(rules_doc, topo, online_wifi, hosts, aliases),
+    })
+end
+
+-- Enable/disable permanent Wi-Fi kick guard for randomized (locally-administered) MAC addresses
+local function handle_set_random_mac_guard(params)
+    local enabled = (params.enabled == "1" or params.enabled == "true")
+    local network = (params.network or "all"):gsub("[^a-zA-Z0-9_%-]", "")
+    if network == "" then network = "all" end
+
+    local rules_doc = FW.load_rules()
+    rules_doc.random_mac_guard = {
+        enabled = enabled,
+        network = network,
+        updated_at = os.time(),
+    }
+    FW.save_rules(rules_doc)
+
+    local kicked_now = 0
+    if enabled then
+        kicked_now = FW.kick_random_macs(network, 15000)
+        if fs.stat("/etc/init.d/netglass-macguard") then
+            os.execute("/etc/init.d/netglass-macguard enable >/dev/null 2>&1; /etc/init.d/netglass-macguard restart >/dev/null 2>&1")
+        end
+    else
+        if fs.stat("/etc/init.d/netglass-macguard") then
+            os.execute("/etc/init.d/netglass-macguard stop >/dev/null 2>&1; /etc/init.d/netglass-macguard disable >/dev/null 2>&1")
+        end
+    end
+
+    local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local hosts, aliases = C.get_hostnames_and_aliases()
+    send_json({
+        ok = true,
+        kicked_now = kicked_now,
+        random_mac_guard = build_random_mac_guard_status(rules_doc, topo, online_wifi, hosts, aliases),
     })
 end
 
@@ -1719,6 +1788,7 @@ end
 local MUTATING_ACTIONS = {
     rename = true, merge = true, unmerge = true,
     save_rule = true, toggle_rule = true, delete_rule = true,
+    set_random_mac_guard = true,
     kick = true, alerts_read = true, alerts_clear = true,
     flush = true, set_auth = true,
 }
@@ -1774,6 +1844,8 @@ elseif action == "toggle_rule" then
     handle_toggle_rule(params)
 elseif action == "delete_rule" then
     handle_delete_rule(params)
+elseif action == "set_random_mac_guard" then
+    handle_set_random_mac_guard(params)
 elseif action == "kick" then
     handle_kick(params)
 elseif action == "alerts" then

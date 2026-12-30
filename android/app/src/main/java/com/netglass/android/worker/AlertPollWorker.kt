@@ -50,6 +50,8 @@ class AlertPollWorker(
                     else "New device joined: ${alert.name.ifEmpty { alert.mac }} (${alert.ssid.ifEmpty { alert.network }})"
                     "quota_exceeded" -> if (ar) "تجاوز حد الاستهلاك: ${alert.name}" else "Quota exceeded: ${alert.name}"
                     "schedule_active" -> if (ar) "بدء الحجب المجدول: ${alert.name}" else "Scheduled block: ${alert.name}"
+                    "random_mac_kicked" -> if (ar) "تم طرد MAC عشوائي: ${alert.name.ifEmpty { alert.mac }} (${alert.ssid.ifEmpty { alert.network }})"
+                    else "Randomized MAC kicked: ${alert.name.ifEmpty { alert.mac }} (${alert.ssid.ifEmpty { alert.network }})"
                     "low_storage" -> if (ar) "تحذير: مساحة الراوتر ممتلئة (${alert.usePct}%)" else "Low router storage (${alert.usePct}%)"
                     else -> alert.name.ifEmpty { alert.type }
                 }

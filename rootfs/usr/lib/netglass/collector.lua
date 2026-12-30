@@ -19,6 +19,8 @@ local HOURLY_KEEP_DAYS = 120 -- Keep 4 full months of detailed hourly history, t
 local RAM_RESTORE_DAYS = 3   -- Only pre-load last 3 days into /tmp RAM; older days are read directly from persistent storage
 
 local data_dir, storage_type, storage_mount = C.ensure_dirs()
+local last_rules_mtime = -1
+local cached_rm_guard = nil
 
 -- Copy helper (pure Lua, no shell)
 local function copy_file(src, dst)
@@ -610,6 +612,38 @@ local function do_tick(force_nlbw)
     })
 
     init_known = false
+
+    -- Fallback enforcement for Randomized MAC Wi-Fi Guard on routers without ucode/macguard daemon
+    local rstat = fs.stat(C.RULES_FILE)
+    local rmtime = rstat and rstat.mtime or 0
+    if rmtime ~= last_rules_mtime then
+        last_rules_mtime = rmtime
+        cached_rm_guard = FW.get_random_mac_guard()
+    end
+    if cached_rm_guard and cached_rm_guard.enabled then
+        local mstats = C.read_json(C.TMP_DIR .. "/macguard_stats.json")
+        local daemon_fresh = type(mstats) == "table" and mstats.running == true and (now - (tonumber(mstats.ts) or 0)) < 30
+        if not daemon_fresh then
+            local tnet = cached_rm_guard.network or "all"
+            for mac, w in pairs(online_wifi) do
+                if C.is_random_mac(mac) and w.ifname and (tnet == "all" or w.network == tnet) then
+                    local ok_u, umod = pcall(require, "ubus")
+                    if ok_u then
+                        local uconn = umod.connect()
+                        if uconn then
+                            uconn:call("hostapd." .. w.ifname, "del_client", {
+                                addr = mac,
+                                reason = 5,
+                                deauth = true,
+                                ban_time = 20000,
+                            })
+                            uconn:close()
+                        end
+                    end
+                end
+            end
+        end
+    end
 
     -- Evaluate data quotas & time schedules every 60s
     if force_nlbw or (now - last_policy_ts >= POLICY_TICK) then

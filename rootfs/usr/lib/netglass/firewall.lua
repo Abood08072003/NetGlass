@@ -92,10 +92,55 @@ end
 -- Load persistent rules.json
 function M.load_rules()
     local data = C.read_json(C.RULES_FILE)
-    if type(data) ~= "table" or type(data.blocks) ~= "table" then
-        return { blocks = {} }
+    if type(data) ~= "table" then
+        data = {}
+    end
+    if type(data.blocks) ~= "table" then
+        data.blocks = {}
     end
     return data
+end
+
+-- Normalized random_mac_guard settings stored inside rules.json
+function M.get_random_mac_guard(rules_doc)
+    local doc = rules_doc or M.load_rules()
+    local g = type(doc.random_mac_guard) == "table" and doc.random_mac_guard or {}
+    local net = type(g.network) == "string" and g.network:gsub("[^a-zA-Z0-9_%-]", "") or "all"
+    if net == "" then net = "all" end
+    return {
+        enabled = g.enabled == true,
+        network = net,
+        updated_at = tonumber(g.updated_at) or 0,
+    }
+end
+
+-- Kick all currently connected randomized-MAC Wi-Fi clients on target network ("all" or specific LAN name)
+function M.kick_random_macs(target_net, ban_ms)
+    ban_ms = math.max(5000, math.min(60000, math.floor(tonumber(ban_ms) or 15000)))
+    local topo = C.discover_topology()
+    local online_wifi = C.get_online_wifi(topo)
+    local ok_ubus, ubus_mod = pcall(require, "ubus")
+    if not ok_ubus then return 0, {} end
+    local conn = ubus_mod.connect()
+    if not conn then return 0, {} end
+    local kicked = 0
+    local kicked_list = {}
+    for mac, w in pairs(online_wifi) do
+        if C.is_random_mac(mac) and w.ifname then
+            if not target_net or target_net == "" or target_net == "all" or w.network == target_net then
+                conn:call("hostapd." .. w.ifname, "del_client", {
+                    addr = mac,
+                    reason = 5,
+                    deauth = true,
+                    ban_time = ban_ms,
+                })
+                kicked = kicked + 1
+                table.insert(kicked_list, mac)
+            end
+        end
+    end
+    conn:close()
+    return kicked, kicked_list
 end
 
 -- Save persistent rules.json

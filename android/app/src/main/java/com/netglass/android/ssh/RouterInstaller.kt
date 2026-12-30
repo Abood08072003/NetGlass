@@ -22,7 +22,9 @@ object RouterInstaller {
         "usr/lib/netglass/firewall.lua",
         "usr/lib/netglass/fw4-hook.sh",
         "usr/lib/netglass/cloud-sync.lua",
+        "usr/lib/netglass/macguard.uc",
         "etc/init.d/netglass",
+        "etc/init.d/netglass-macguard",
     )
 
     private val WEB_FILES = listOf(
@@ -223,8 +225,9 @@ mkdir -p /www/cgi-bin /usr/lib/netglass /etc/init.d /etc/netglass/data
 cp -f /tmp/ng_install/www/cgi-bin/netglass /www/cgi-bin/netglass
 cp -f /tmp/ng_install/usr/lib/netglass/* /usr/lib/netglass/
 cp -f /tmp/ng_install/etc/init.d/netglass /etc/init.d/netglass
-chown -R root:root /usr/lib/netglass /www/cgi-bin/netglass /etc/init.d/netglass
-chmod 755 /www/cgi-bin/netglass /usr/lib/netglass/collector.lua /usr/lib/netglass/firewall.lua /usr/lib/netglass/fw4-hook.sh /etc/init.d/netglass
+cp -f /tmp/ng_install/etc/init.d/netglass-macguard /etc/init.d/netglass-macguard
+chown -R root:root /usr/lib/netglass /www/cgi-bin/netglass /etc/init.d/netglass /etc/init.d/netglass-macguard
+chmod 755 /www/cgi-bin/netglass /usr/lib/netglass/collector.lua /usr/lib/netglass/firewall.lua /usr/lib/netglass/fw4-hook.sh /usr/lib/netglass/cloud-sync.lua /usr/lib/netglass/macguard.uc /etc/init.d/netglass /etc/init.d/netglass-macguard
 chmod 644 /usr/lib/netglass/common.lua
 """.trimIndent())
 

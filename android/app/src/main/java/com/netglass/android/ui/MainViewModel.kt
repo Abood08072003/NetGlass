@@ -621,6 +621,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setRandomMacGuard(enabled: Boolean, network: String) {
+        viewModelScope.launch {
+            try {
+                val (ok, kickedNow) = NetGlassApi.setRandomMacGuard(_ui.value.routerHost, enabled, network)
+                if (ok) {
+                    val msg = if (enabled) {
+                        if (kickedNow > 0) tr("تم التفعيل وطرد $kickedNow جهاز MAC عشوائي ✓", "Enabled & kicked $kickedNow random MAC device(s) ✓")
+                        else tr("تم تفعيل طرد MAC العشوائي الدائم ✓", "Permanent randomized MAC Wi-Fi kick enabled ✓")
+                    } else {
+                        tr("تم إيقاف منع MAC العشوائي", "Randomized MAC guard disabled")
+                    }
+                    showToast(msg)
+                    loadRules()
+                    loadSummary()
+                } else {
+                    showToast(tr("فشل تحديث حماية MAC العشوائي", "Failed to update randomized MAC guard"))
+                }
+            } catch (e: Exception) {
+                showToast(e.message ?: "Error")
+            }
+        }
+    }
+
     fun deleteRule(id: String) {
         viewModelScope.launch {
             runCatching { NetGlassApi.deleteRule(_ui.value.routerHost, id) }
